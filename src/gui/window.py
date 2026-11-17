@@ -197,7 +197,8 @@ class MainWindow(QMainWindow):
         self._dirty = False
         self._macro_file: Optional[Path] = None
         self._window_choices: list[WindowTarget] = []
-        self._selected_target: Optional[WindowTarget] = None
+        self._targets: list[WindowTarget] = []  # the chosen windows (several = run in all of them)
+        self._extra_players: list[MacroPlayer] = []
         self._picking = 0
         self._is_closing = False
         self._live_events: list[MacroEvent] = []
@@ -868,10 +869,21 @@ class MainWindow(QMainWindow):
         for kc, attr in self.footer_caps:
             kc.setText(display_hotkey(getattr(self.settings, attr)))
 
+    @property
+    def _selected_target(self) -> Optional[WindowTarget]:
+        return self._targets[0] if self._targets else None
+
+    def _targets_name(self) -> str:
+        names = [t.process_name or "app" for t in self._targets]
+        return names[0] if len(names) == 1 else f"{len(names)} windows ({', '.join(dict.fromkeys(names))})"
+
     def _update_target_hint(self) -> None:
         t = self._selected_target
         scope_target = self.seg_scope.value() == "This window only"
-        if t is None:
+        if len(self._targets) > 1:
+            msg = (f"Recording and playing in all {len(self._targets)} windows at once — "
+                   "Background mode runs the macro in every one of them.")
+        elif t is None:
             msg = ("Choose the app you want to automate, or press Pick window and click on it." if scope_target
                    else "Recording every app you click. Each step remembers which window it happened in.")
         elif scope_target:
@@ -892,7 +904,7 @@ class MainWindow(QMainWindow):
         v["macro"].setText(name)
         v["steps"].setText(f"{len(events):,} steps · {fmt_duration(self.macro.duration)} long" if events else "—")
         t = self._selected_target
-        v["target"].setText(t.process_name if t else "Any app you click")
+        v["target"].setText(self._targets_name() if t else "Any app you click")
         mode = "In the background" if self.settings.playback_mode == "background" else "With your real mouse & keys"
         v["engine"].setText(f"{mode} · {self.settings.speed:g}× speed")
         v["runs"].setText(self._run_summary)
@@ -1068,27 +1080,34 @@ class MainWindow(QMainWindow):
     # ================================================================== window picking
     def refresh_windows(self) -> None:
         self._window_choices = list_visible_windows(exclude_pid=self.own_pid)
-        if self._selected_target is not None:
-            match = next((w for w in self._window_choices if w.hwnd == self._selected_target.hwnd), None)
+        kept = []
+        for t in self._targets:
+            match = next((w for w in self._window_choices if w.hwnd == t.hwnd), None)
             if match:
-                self._selected_target = match
+                kept.append(match)
             else:
-                self._window_choices.insert(0, self._selected_target)
-        self.target_field.set_target(self._selected_target)
+                kept.append(t)
+                self._window_choices.insert(0, t)
+        self._targets = kept
+        self.target_field.set_targets(self._targets)
 
     def _open_picker(self) -> None:
         if self.popup.isVisible():
             self.popup.hide()
             return
         self.refresh_windows()
-        self.popup.open_below(self.target_field, self._window_choices, self._selected_target)
+        self.popup.open_below(self.target_field, self._window_choices, self._targets)
 
-    def _on_target_chosen(self, target: Optional[WindowTarget]) -> None:
-        self._selected_target = target
-        self.target_field.set_target(target)
+    def _on_target_chosen(self, targets) -> None:
+        if targets is None:
+            targets = []
+        elif isinstance(targets, WindowTarget):
+            targets = [targets]
+        self._targets = list(targets)
+        self.target_field.set_targets(self._targets)
         self._update_target_hint()
-        if target is not None:
-            self._set_status(f"Target: {target.process_name}", "ok")
+        if self._targets:
+            self._set_status(f"Target: {self._targets_name()}", "ok")
 
     def start_pick_window(self) -> None:
         if self._picking:
@@ -1290,7 +1309,8 @@ class MainWindow(QMainWindow):
             self.showMinimized()
         try:
             self._record_started_at = time.perf_counter()
-            self.recorder.start(target_window=self._selected_target, scope=self.settings.record_scope,
+            self.recorder.start(target_window=self._selected_target, extra_targets=self._targets[1:],
+                                scope=self.settings.record_scope,
                                 record_mouse_moves=self.settings.record_mouse_moves, ignored_hotkeys=ignored)
         except Exception as exc:
             self._record_started_at = None
@@ -1302,6 +1322,7 @@ class MainWindow(QMainWindow):
             return
         if self.player.is_playing:
             self.player.stop()
+            self._stop_extra_players()
             return
         if self._cd_timer.isActive():
             self._cancel_countdown()
@@ -1339,6 +1360,19 @@ class MainWindow(QMainWindow):
         self._play_ev_idx = 0
         self._play_started_at = time.perf_counter()
         self.player.start(macro=self.macro, settings=self.settings, override_target=self._selected_target)
+        # More windows chosen: play the same macro into each of them at the same time (background only:
+        # Foreground uses the one real mouse, so it plays in the first window).
+        self._extra_players = []
+        if self.settings.playback_mode == "background":
+            for t in self._targets[1:]:
+                p = MacroPlayer()
+                p.start(macro=self.macro, settings=self.settings, override_target=t)
+                self._extra_players.append(p)
+
+    def _stop_extra_players(self) -> None:
+        for p in self._extra_players:
+            p.stop()
+        self._extra_players = []
 
     def stop_all(self) -> None:
         self._cancel_countdown()
@@ -1346,13 +1380,14 @@ class MainWindow(QMainWindow):
             self.toggle_record()
         if self.player.is_playing:
             self.player.stop()
+        self._stop_extra_players()
 
     def _update_record_ui(self, recording: bool) -> None:
         self._refresh_labels()
         self.btn_play.setEnabled(not recording)
         self.btn_record.set_active(recording)
         if recording:
-            scope = (self._selected_target.process_name
+            scope = (self._targets_name()
                      if self.settings.record_scope == "target" and self._selected_target else "all windows")
             self._set_status(f"Recording · {scope}", "rec")
             self.tray.set_state("recording", "Recording in background…")
@@ -1710,6 +1745,7 @@ class MainWindow(QMainWindow):
         self._is_closing = True
         self.recorder.stop()
         self.player.stop()
+        self._stop_extra_players()
         self.hotkeys.stop()
         self.tray.stop()
         self.close()

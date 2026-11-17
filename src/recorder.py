@@ -120,14 +120,20 @@ class MacroRecorder:
         record_mouse_moves: bool = False,
         ignored_hotkeys: Optional[set[str]] = None,
         append: bool = False,
+        extra_targets: Optional[list[WindowTarget]] = None,
     ) -> None:
-        """Start background mouse & keyboard recording."""
+        """Start background mouse & keyboard recording.
+
+        With scope "target", input is recorded from target_window and any extra_targets
+        (e.g. two copies of the same game).
+        """
         with self._lock:
             if self._recording:
                 return
             if scope == "target" and target_window is None:
                 raise ValueError("Target window must be selected when scope is 'target'.")
             self._target_window = target_window
+            self._targets = [t for t in [target_window, *(extra_targets or [])] if t is not None]
             self._scope = scope if scope in ("target", "all") else "target"
             self._record_moves = record_mouse_moves
             self._ignored_hotkeys = {canonical_hotkey(h) for h in (ignored_hotkeys or set()) if h}
@@ -198,9 +204,8 @@ class MacroRecorder:
         if is_sensitive_window(hwnd, target.process_name):
             return None
         if self._scope == "target":
-            if self._target_window is None or not is_window_matching_target(
-                hwnd, self._target_window
-            ):
+            targets = getattr(self, "_targets", None) or ([self._target_window] if self._target_window else [])
+            if not any(is_window_matching_target(hwnd, t) for t in targets):
                 return None
         return target
 

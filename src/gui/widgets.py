@@ -455,11 +455,15 @@ class _TargetDelegate(QStyledItemDelegate):
             p.setBrush(Theme.q("panel"))
             p.drawRoundedRect(r, 8, 8)
         if chosen:
+            p.setPen(Qt.NoPen)
             p.setBrush(Theme.q("accent"))
             p.drawRoundedRect(QRectF(r.left() + 4, r.top() + 9, 3, r.height() - 18), 1.5, 1.5)
         chip = "ANY APP" if target is None else short(target.process_name or "app", 18)
         title = ("All windows — record whatever you click" if target is None
                  else short(target.title or target.class_name or "(untitled window)", 70))
+        copy_no = index.data(Qt.UserRole + 1)
+        if copy_no:
+            title += f"  — copy {copy_no}"
         cf = Theme.font(10, 700, Theme.mono)
         p.setFont(cf)
         cw = min(150, QFontMetrics(cf).horizontalAdvance(chip) + 16)
@@ -474,10 +478,16 @@ class _TargetDelegate(QStyledItemDelegate):
         text_r = QRectF(chip_r.right() + 10, r.top(), r.right() - chip_r.right() - 40, r.height())
         p.drawText(text_r, Qt.AlignVCenter | Qt.AlignLeft,
                    QFontMetrics(p.font()).elidedText(title, Qt.ElideRight, int(text_r.width())))
-        if chosen:
-            p.setPen(Theme.q("accent"))
-            p.setFont(Theme.font(13, 700))
-            p.drawText(QRectF(r.right() - 28, r.top(), 20, r.height()), Qt.AlignCenter, "✓")
+        if target is not None:  # tick box: several windows can be chosen
+            box = QRectF(r.right() - 28, r.center().y() - 9, 18, 18)
+            p.setPen(QPen(Theme.q("accent") if chosen else Theme.q("line"), 1.5))
+            p.setBrush(Theme.q("accent") if chosen else Qt.NoBrush)
+            p.drawRoundedRect(box, 4, 4)
+            if chosen:
+                p.setPen(QPen(Theme.q("accent_text"), 2))
+                p.drawPolyline(QPolygonF([QPointF(box.left() + 4, box.center().y()),
+                                          QPointF(box.left() + 7.5, box.bottom() - 4.5),
+                                          QPointF(box.right() - 4, box.top() + 5)]))
         p.restore()
 
     def sizeHint(self, _option, _index) -> QSize:
@@ -507,21 +517,26 @@ class TargetPopup(QFrame):
         self.list.setMouseTracking(True)
         self.list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.list.itemClicked.connect(lambda it: self._choose(it.data(Qt.UserRole)[0]))
+        self.tip = QLabel("Tick one or more windows — e.g. two copies of a game. Any app clears them.")
+        self.tip.setProperty("role", "muted")
+        self.tip.setWordWrap(True)
+        self.tip.setStyleSheet("font-size: 11px;")
         self.empty = QLabel("No open window matches that search.")
         self.empty.setProperty("role", "muted")
         self.empty.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.search)
+        lay.addWidget(self.tip)
         lay.addWidget(self.list, 1)
         lay.addWidget(self.empty)
         self.choices: list[WindowTarget] = []
-        self.selected: Optional[WindowTarget] = None
+        self.selected: list[WindowTarget] = []
 
-    def open_below(self, anchor: QWidget, choices: list[WindowTarget], selected: Optional[WindowTarget]) -> None:
-        self.choices, self.selected = list(choices), selected
+    def open_below(self, anchor: QWidget, choices: list[WindowTarget], selected: list[WindowTarget]) -> None:
+        self.choices, self.selected = list(choices), list(selected)
         self.search.clear()
         self._fill()
         rows = min(len(self.choices) + 1, 7)
-        self.resize(anchor.width(), 62 + rows * 42 + 8)
+        self.resize(anchor.width(), 86 + rows * 42 + 8)
         self.move(anchor.mapToGlobal(QPoint(0, anchor.height() + 4)))
         self.show()
         self.search.setFocus()
@@ -536,11 +551,17 @@ class TargetPopup(QFrame):
     def _fill(self, *_a) -> None:
         self.list.clear()
         matches = self._matches()
+        seen: dict[tuple, int] = {}
         for t in matches:
-            chosen = (t is None and self.selected is None) or (
-                t is not None and self.selected is not None and t.hwnd == self.selected.hwnd)
+            copy_no = 0
+            if t is not None:
+                key = (t.process_name, t.title)
+                seen[key] = seen.get(key, 0) + 1
+                copy_no = seen[key] if seen[key] > 1 else 0
+            chosen = (not self.selected) if t is None else any(s.hwnd == t.hwnd for s in self.selected)
             item = QListWidgetItem()
             item.setData(Qt.UserRole, (t, chosen))
+            item.setData(Qt.UserRole + 1, copy_no)
             self.list.addItem(item)
         self.empty.setVisible(not matches)
         self.list.setVisible(bool(matches))
@@ -550,8 +571,17 @@ class TargetPopup(QFrame):
             self._choose(self.list.item(0).data(Qt.UserRole)[0])
 
     def _choose(self, target: Optional[WindowTarget]) -> None:
-        self.hide()
-        self.chosen.emit(target)
+        if target is None:  # "Any app": clear the ticks and close
+            self.selected = []
+            self.hide()
+        elif any(s.hwnd == target.hwnd for s in self.selected):
+            self.selected = [s for s in self.selected if s.hwnd != target.hwnd]
+        else:
+            self.selected.append(target)
+        bar = self.list.verticalScrollBar().value()
+        self._fill()
+        self.list.verticalScrollBar().setValue(bar)
+        self.chosen.emit(list(self.selected))
 
 
 class TargetField(QFrame):
@@ -575,15 +605,19 @@ class TargetField(QFrame):
         lay.addWidget(self.chip)
         lay.addWidget(self.title, 1)
         lay.addWidget(self.chev)
-        self.set_target(None)
+        self.set_targets([])
 
-    def set_target(self, t: Optional[WindowTarget]) -> None:
-        if t is None:
+    def set_targets(self, targets: list[WindowTarget]) -> None:
+        if not targets:
             self.chip.setText("ANY APP")
             self._full = "All windows — record whatever you click"
-        else:
+        elif len(targets) == 1:
+            t = targets[0]
             self.chip.setText(short(t.process_name or "app", 22))
             self._full = short(t.title or t.class_name or "(untitled window)", 120)
+        else:
+            self.chip.setText(f"{len(targets)} WINDOWS")
+            self._full = "  ·  ".join(short(t.title or t.process_name or "window", 40) for t in targets)
         self._elide()
 
     def _elide(self) -> None:
