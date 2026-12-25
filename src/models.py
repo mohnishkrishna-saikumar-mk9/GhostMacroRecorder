@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Optional
@@ -27,6 +28,16 @@ MAX_MACRO_FILE_BYTES = 256 * 1024 * 1024
 MAX_MACRO_EVENTS = 500_000
 
 
+def _replace_file(path: Path, data: bytes) -> None:
+    """Write beside the file, then swap: a full disk or a crash can't destroy the previous version."""
+    partial = path.with_name(path.name + ".tmp")
+    try:
+        partial.write_bytes(data)
+        os.replace(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 @dataclass
 class WindowTarget:
     """Identifies a desktop window so events can be recorded and replayed relative to it."""
@@ -38,6 +49,7 @@ class WindowTarget:
     pid: int = 0
     client_width: int = 0
     client_height: int = 0
+    popup: bool = False  # a dialog or menu that belongs to another window
 
     @property
     def display_label(self) -> str:
@@ -49,7 +61,10 @@ class WindowTarget:
         return f"[{proc}] {title}"
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.popup:
+            del data["popup"]
+        return data
 
     @classmethod
     def from_dict(cls, data: Optional[dict[str, Any]]) -> Optional[WindowTarget]:
@@ -63,6 +78,7 @@ class WindowTarget:
             pid=int(data.get("pid", 0)),
             client_width=int(data.get("client_width", 0)),
             client_height=int(data.get("client_height", 0)),
+            popup=bool(data.get("popup", False)),
         )
 
 
@@ -169,7 +185,7 @@ class Macro:
     """A complete recorded macro with target metadata and ordered events."""
 
     name: str = "Untitled Macro"
-    version: int = 1
+    version: int = 2  # 2: steps know whether they were recorded in a pop-up
     default_target: Optional[WindowTarget] = None
     events: list[MacroEvent] = field(default_factory=list)
 
@@ -196,13 +212,7 @@ class Macro:
         data = f'{head[:-1]}, "events": [\n{lines}\n]}}\n'.encode("utf-8")
         if len(data) > MAX_MACRO_FILE_BYTES:
             raise ValueError("This macro is too big to save. Use Trim moves, or delete some steps, and save again.")
-        # Write beside it, then swap: a full disk or a crash can't destroy the previous version
-        partial = target_path.with_name(target_path.name + ".tmp")
-        try:
-            partial.write_bytes(data)
-            os.replace(partial, target_path)
-        finally:
-            partial.unlink(missing_ok=True)
+        _replace_file(target_path, data)
         return target_path
 
     @classmethod
@@ -224,6 +234,30 @@ class Macro:
             default_target=WindowTarget.from_dict(data.get("default_target")),
             events=[MacroEvent.from_dict(item) for item in raw_events],
         )
+
+
+# What a settings file may contain; anything else falls back to the default for that setting
+SETTING_CHOICES = {
+    "playback_mode": ("background", "foreground"),
+    "record_scope": ("target", "all"),
+    "run_limit_mode": ("count", "time"),
+    "on_finish": ("none", "notify", "sound"),
+}
+SETTING_RANGES = {
+    "speed": (0.25, 5.0), "repeat_count": (0, 10**9), "run_duration": (1.0, 86400.0), "loop_delay": (0.0, 86400.0),
+    "start_delay": (0, 60), "humanize_pct": (0, 50), "last_update_check": (0.0, 1e11),
+}
+
+
+def _clean_setting(name: str, value: Any, default: Any) -> Any:
+    """Return value if it is usable for this setting (numbers are kept in range), else the default."""
+    if isinstance(default, bool) or isinstance(default, str):
+        ok = type(value) is type(default) and value in SETTING_CHOICES.get(name, (value,))
+        return value if ok else default
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return default
+    low, high = SETTING_RANGES[name]
+    return type(default)(max(low, min(high, value)))
 
 
 @dataclass
@@ -258,19 +292,24 @@ class AppSettings:
     def save(self, path: str | Path) -> Path:
         target_path = Path(path)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        data = json.dumps(asdict(self), indent=2).encode("utf-8")
+        try:
+            _replace_file(target_path, data)
+        except PermissionError:  # e.g. antivirus has the file open: write into it instead
+            target_path.write_bytes(data)
         return target_path
 
     @classmethod
     def load(cls, path: str | Path) -> AppSettings:
+        """Read the settings. A damaged file never stops the app: whatever is still usable is kept."""
         target_path = Path(path)
         if not target_path.exists():
             return cls()
         try:
             data = json.loads(target_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, ValueError, RecursionError):  # ValueError: not JSON, or not even text
             return cls()
-        defaults = asdict(cls())
-        defaults.update({k: v for k, v in data.items() if k in defaults})
-        return cls(**defaults)
+        if not isinstance(data, dict):
+            return cls()
+        return cls(**{k: _clean_setting(k, data[k], default) for k, default in asdict(cls()).items() if k in data})
 

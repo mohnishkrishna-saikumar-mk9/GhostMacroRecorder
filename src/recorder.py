@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 import threading
 import time
@@ -94,6 +95,7 @@ class MacroRecorder:
         self._start_time = 0.0
         self._events: list[MacroEvent] = []
         self._target_window: Optional[WindowTarget] = None
+        self._targets: list[WindowTarget] = []
         self._scope: str = "target"  # "target" | "all"
         self._record_moves: bool = False
         self._ignored_hotkeys: set[str] = set()
@@ -218,6 +220,8 @@ class MacroRecorder:
             return cached
         target = get_window_target(hwnd)
         if target is not None:
+            if target.popup and any(target.hwnd == t.hwnd for t in self._targets):
+                target = replace(target, popup=False)  # chosen as a target itself
             self._window_cache[hwnd] = target
         return target
 
@@ -230,7 +234,7 @@ class MacroRecorder:
         if is_sensitive_window(hwnd, target.process_name):
             return None
         if self._scope == "target":
-            targets = getattr(self, "_targets", None) or ([self._target_window] if self._target_window else [])
+            targets = self._targets or ([self._target_window] if self._target_window else [])
             if not any(is_window_matching_target(hwnd, t) for t in targets):
                 return None
         return target
@@ -245,15 +249,7 @@ class MacroRecorder:
         return MacroEvent(
             timestamp=round(time.perf_counter() - self._start_time, 4),
             event_type=event_type,
-            target=WindowTarget(
-                hwnd=target.hwnd,
-                title=target.title,
-                process_name=target.process_name,
-                class_name=target.class_name,
-                pid=target.pid,
-                client_width=cw,
-                client_height=ch,
-            ),
+            target=replace(target, client_width=cw, client_height=ch),
             rel_x=rel_x,
             rel_y=rel_y,
             norm_x=round(norm_x, 6),
@@ -340,15 +336,7 @@ class MacroRecorder:
         ev = MacroEvent(
             timestamp=round(time.perf_counter() - self._start_time, 4),
             event_type="key_down" if down else "key_up",
-            target=WindowTarget(
-                hwnd=target.hwnd,
-                title=target.title,
-                process_name=target.process_name,
-                class_name=target.class_name,
-                pid=target.pid,
-                client_width=target.client_width,
-                client_height=target.client_height,
-            ),
+            target=replace(target),
             vk_code=vk,
             key_name=key_name,
             char=char,

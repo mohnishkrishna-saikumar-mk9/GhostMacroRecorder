@@ -15,12 +15,15 @@ from src.win32_backend import (
     MK_RBUTTON,
     Win32Backend,
     client_to_screen,
+    find_popup,
     get_client_size,
     resolve_target_hwnd,
     window_exists,
 )
 
 EXTENDED_MODIFIERS = {0xA3, 0xA5, 0x5B, 0x5C}  # right Ctrl, right Alt, both Windows keys
+PRESSES = ("mouse_down", "mouse_scroll", "key_down")
+POPUP_WAIT = 1.5  # seconds a pop-up gets to appear before its steps are skipped
 BUTTON_MASK = {"left": MK_LBUTTON, "right": MK_RBUTTON, "middle": MK_MBUTTON}
 
 
@@ -69,6 +72,7 @@ class MacroPlayer:
         on_progress: Optional[Callable[[int, int, int, int], None]] = None,
         on_state_change: Optional[Callable[[bool, str], None]] = None,
         window_exists_fn: Optional[Callable[[int], bool]] = None,
+        find_popup_fn: Callable[[WindowTarget, int, bool, int], int] = find_popup,
     ) -> None:
         self.backend = backend or Win32Backend()
         self._resolve_hwnd = resolve_hwnd_fn
@@ -77,6 +81,8 @@ class MacroPlayer:
         if window_exists_fn is None:  # made-up handles from a custom resolver can't be checked
             window_exists_fn = window_exists if resolve_hwnd_fn is resolve_target_hwnd else lambda _h: True
         self._window_exists = window_exists_fn
+        self._find_popup = find_popup_fn
+        self._popups: dict[tuple[int, int, str, str], int] = {}  # recorded pop-up -> open one (0: gave up)
         self._last_point = (0, 0)  # where the real mouse was last sent
         self.on_progress = on_progress
         self.on_state_change = on_state_change
@@ -117,9 +123,13 @@ class MacroPlayer:
         self._thread.start()
         return True
 
-    def stop(self) -> None:
-        """Request immediate playback stop."""
+    def request_stop(self) -> None:
+        """Ask playback to stop, without waiting for it."""
         self._stop_event.set()
+
+    def stop(self) -> None:
+        """Stop playback and wait until it has ended."""
+        self.request_stop()
         thread = self._thread
         if thread and thread.is_alive() and threading.current_thread() is not thread:
             thread.join(timeout=1.0)
@@ -127,23 +137,66 @@ class MacroPlayer:
     def _resolve_event_hwnd(
         self,
         ev: MacroEvent,
-        default_target: Optional[WindowTarget],
+        macro: Macro,
         override_target: Optional[WindowTarget],
         hwnd_cache: dict[tuple[int, str, str], tuple[int, float]],
+        deadline: Optional[float] = None,
     ) -> tuple[int, Optional[WindowTarget]]:
         """Return (window, target). (0, target) means the target isn't open right now."""
-        target = override_target or ev.target or default_target
+        target = override_target or ev.target or macro.default_target
         if not target:
             return 0, None
+        if self._is_popup_step(ev, macro, override_target):
+            main = self._find_window(override_target, hwnd_cache) if override_target else 0
+            if override_target and not main:
+                return 0, override_target
+            popup = replace(ev.target, popup=True)
+            return self._find_open_popup(popup, main, ev.event_type in PRESSES, deadline), popup
+        return self._find_window(target, hwnd_cache), target
+
+    @staticmethod
+    def _is_popup_step(ev: MacroEvent, macro: Macro, override_target: Optional[WindowTarget]) -> bool:
+        """True if this step was recorded in a pop-up of the app the macro is played into."""
+        t, main = ev.target, macro.default_target
+        if t is None:
+            return False
+        if macro.version < 2:  # saved before pop-ups were marked: another kind of window of the same app
+            return bool(main and t.hwnd != main.hwnd and (t.pid, t.process_name) == (main.pid, main.process_name)
+                        and t.class_name and main.class_name and t.class_name != main.class_name)
+        app = (main or override_target or t).process_name
+        return t.popup and (not override_target or not app or t.process_name.lower() == app.lower())
+
+    def _find_open_popup(self, popup: WindowTarget, main: int, wait: bool, deadline: Optional[float]) -> int:
+        """Find a pop-up; before a click or key, give it a moment to appear."""
+        key = (main, popup.hwnd, popup.class_name, popup.title)
+        known = self._popups.get(key)
+        hwnd = self._find_popup(popup, main, False, known or 0)
+        if not hwnd and wait:
+            if known != 0:  # don't wait again for one that never came
+                end = time.monotonic() + POPUP_WAIT
+                end = end if deadline is None else min(end, deadline)
+                while not hwnd and time.monotonic() < end and not self._stop_event.wait(timeout=0.05):
+                    hwnd = self._find_popup(popup, main, False, 0)
+            if self._stop_event.is_set():
+                return 0
+            hwnd = hwnd or self._find_popup(popup, main, True, 0)
+            self._popups[key] = hwnd
+        elif hwnd:
+            self._popups[key] = hwnd
+        return hwnd
+
+    def _find_window(
+        self, target: WindowTarget, hwnd_cache: dict[tuple[int, str, str], tuple[int, float]]
+    ) -> int:
         key = (target.hwnd, target.process_name, target.title)
         hwnd, looked_at = hwnd_cache.get(key, (0, float("-inf")))
         if hwnd and self._window_exists(hwnd):
-            return hwnd, target
+            return hwnd
         now = time.monotonic()
         if hwnd or now - looked_at > 1.0:  # searching every window is slow: once a second at most
             hwnd = self._resolve_hwnd(target)
             hwnd_cache[key] = (hwnd, now)
-        return hwnd, target
+        return hwnd
 
     def _run_loop(
         self,
@@ -178,6 +231,7 @@ class MacroPlayer:
                 hwnd_cache: dict[tuple[int, str, str], tuple[int, float]] = {}
                 last_click_by_hwnd = {}
                 held = _HeldInput()
+                self._popups = {}
                 prev_ts = events[0].timestamp
 
                 for idx, ev in enumerate(events):
@@ -199,17 +253,25 @@ class MacroPlayer:
                     if delta > 0 and self._stop_event.wait(timeout=delta):
                         break
 
-                    if not self._release_in_closed_window(ev, settings, held):
-                        hwnd, target = self._resolve_event_hwnd(
-                            ev, macro.default_target, override_target, hwnd_cache
-                        )
+                    pressed_in = self._pressed_window(ev, held)
+                    if pressed_in and not self._window_exists(pressed_in):
+                        self._release_in_place(ev, 0, settings, last_click_by_hwnd, held)
+                    else:
+                        hwnd, target = self._resolve_event_hwnd(ev, macro, override_target, hwnd_cache, deadline)
+                        if self._stop_event.is_set():  # stopped while waiting for a pop-up
+                            break
                         if hwnd or target is None:
                             self._play_event(ev, hwnd, settings, last_click_by_hwnd, held)
-                        elif ev.event_type in ("mouse_down", "mouse_scroll", "key_down"):
+                        elif pressed_in is not None:
+                            self._release_in_place(ev, pressed_in, settings, last_click_by_hwnd, held)
+                        elif ev.event_type in PRESSES:
                             missing_app = target.process_name or target.title or "the target window"
+                            if target.popup:
+                                missing_app = f"a pop-up in {missing_app}"
                             if settings.playback_mode != "background":
                                 # Real clicks and keys would land in whatever window is there instead
-                                raise _TargetMissing(f"Stopped: {missing_app} isn't open. Open it and play again.")
+                                raise _TargetMissing(f"Stopped: {missing_app} didn't open." if target.popup else
+                                                     f"Stopped: {missing_app} isn't open. Open it and play again.")
                             skipped += 1
 
                     if self.on_progress:
@@ -248,21 +310,31 @@ class MacroPlayer:
             if self.on_state_change:
                 self.on_state_change(False, status_msg)
 
-    def _release_in_closed_window(self, ev: MacroEvent, settings: AppSettings, held: _HeldInput) -> bool:
-        """Handle a release whose press went to a window that has closed since (e.g. a menu)."""
+    @staticmethod
+    def _pressed_window(ev: MacroEvent, held: _HeldInput) -> Optional[int]:
+        """For a release: the window its press went to. None if there is no such press."""
+        press = None
         if ev.event_type == "mouse_up":
             press = held.buttons.get((ev.button or "left").lower())
         elif ev.event_type == "key_up":
             press = held.keys.get(ev.vk_code)
+        return press[1] if press else None
+
+    def _release_in_place(
+        self,
+        ev: MacroEvent,
+        hwnd: int,
+        settings: AppSettings,
+        last_click_by_hwnd: dict[int, tuple[int, int]],
+        held: _HeldInput,
+    ) -> None:
+        """Release what was pressed in a window that has closed (hwnd 0) or hidden since, e.g. a menu."""
+        if settings.playback_mode != "background":
+            self._play_event(self._at_last_point(ev), 0, settings, last_click_by_hwnd, held)
+        elif hwnd:
+            self._play_event(ev, hwnd, settings, last_click_by_hwnd, held)
         else:
-            return False
-        if press is None or not press[1] or self._window_exists(press[1]):
-            return False
-        if settings.playback_mode == "background":
             held.update(ev, 0)  # the window took its state with it
-        else:
-            self._play_event(self._at_last_point(ev), 0, settings, {}, held)
-        return True
 
     def _at_last_point(self, ev: MacroEvent) -> MacroEvent:
         """The same event at the spot the mouse is already at, for use without a window."""
@@ -351,6 +423,9 @@ class MacroPlayer:
         shift_held: bool = False,
         buttons_mask: int = 0,
     ) -> None:
+        if hwnd and settings.playback_mode != "background":
+            # Before measuring: a minimized window has no size until it is back on screen
+            self.backend.activate_window(hwnd, mouse=ev.event_type.startswith("mouse"))
         cw, ch = self._get_client_size(hwnd) if hwnd else (0, 0)
         cx, cy = ev.resolve_client_coords(cw, ch, scale=settings.scale_coordinates)
 
@@ -383,7 +458,6 @@ class MacroPlayer:
 
         # Foreground fallback (SendInput)
         if hwnd:
-            self.backend.activate_window(hwnd)
             sx, sy = self._client_to_screen(hwnd, cx, cy)
         else:
             sx, sy = ev.screen_x, ev.screen_y

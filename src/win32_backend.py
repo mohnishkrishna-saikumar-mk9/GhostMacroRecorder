@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import os
+import re
 from typing import Optional
 
 from src.models import WindowTarget
@@ -39,6 +40,8 @@ SENSITIVE_PROCESSES = frozenset(
         "bitwarden.exe",
     }
 )
+
+MENU_CLASSES = frozenset({"#32768", "ComboLBox"})  # menus and drop-down lists: never take the focus
 
 CWP_SKIPINVISIBLE = 0x0001
 CWP_SKIPDISABLED = 0x0002
@@ -173,6 +176,8 @@ user32.IsWindow.argtypes = [wintypes.HWND]
 user32.IsWindow.restype = wintypes.BOOL
 user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsWindowVisible.restype = wintypes.BOOL
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsIconic.restype = wintypes.BOOL
 user32.GetForegroundWindow.argtypes = []
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
@@ -390,7 +395,77 @@ def get_window_target(hwnd: int) -> Optional[WindowTarget]:
         pid=pid,
         client_width=width,
         client_height=height,
+        popup=is_popup(root),
     )
+
+
+def owner_chain(hwnd: int) -> list[int]:
+    """The windows this one belongs to, nearest first (a dialog's window, that window's own owner...)."""
+    owners: list[int] = []
+    owner = user32.GetWindow(hwnd, GW_OWNER)
+    while owner and int(owner) not in owners and len(owners) < 8:
+        owners.append(int(owner))
+        owner = user32.GetWindow(owner, GW_OWNER)
+    return owners
+
+
+def is_popup(hwnd: int) -> bool:
+    """True for a dialog, menu or other pop-up of a window the user can see.
+
+    Some main windows belong to a hidden or empty helper window; those are not pop-ups.
+    """
+    if get_class_name(hwnd) in MENU_CLASSES:
+        return True
+    owner = user32.GetWindow(hwnd, GW_OWNER)
+    return bool(owner and user32.IsWindowVisible(owner) and min(get_client_size(owner)) > 0)
+
+
+def _class_key(class_name: str) -> str:
+    """Class name without the part WinForms and WPF make up anew each time the app starts."""
+    return re.split(r"\.app\.|\[", class_name)[0]
+
+
+def find_popup(target: WindowTarget, main_hwnd: int, loose: bool = False, known: int = 0) -> int:
+    """Find the open pop-up that matches a recorded one and belongs to main_hwnd (0 = any window of its app).
+
+    Never returns the main window. loose also accepts a pop-up whose title or kind has changed.
+    """
+    main_pid = get_process_info(main_hwnd)[0] if main_hwnd else 0
+
+    def belongs(hwnd: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return False
+        if not main_hwnd:
+            return is_popup(hwnd) and get_process_info(hwnd)[1].lower() == target.process_name.lower()
+        if main_hwnd in owner_chain(hwnd):
+            return True
+        return get_class_name(hwnd) in MENU_CLASSES and get_process_info(hwnd)[0] == main_pid
+
+    if known and belongs(known):
+        return known
+    if target.hwnd and belongs(target.hwnd) and is_same_window(target.hwnd, target):
+        return int(target.hwnd)
+
+    found: list[int] = []
+
+    def callback(hwnd: int, _lparam: int) -> bool:
+        if belongs(hwnd) and not _is_window_cloaked(hwnd):
+            found.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(callback), 0)
+
+    def size_difference(hwnd: int) -> int:
+        w, h = get_client_size(hwnd)
+        return abs(w - target.client_width) + abs(h - target.client_height)
+
+    found.sort(key=size_difference)
+    same_class = [h for h in found if _class_key(get_class_name(h)) == _class_key(target.class_name)]
+    same_title = [h for h in found if get_window_text(h) == target.title]
+    matches = [h for h in same_class if h in same_title]
+    if loose:
+        matches += same_class + (same_title if target.title else [])
+    return matches[0] if matches else 0
 
 
 def get_root_window_at_point(sx: int, sy: int) -> int:
@@ -462,8 +537,7 @@ def is_window_matching_target(candidate_hwnd: int, target: WindowTarget) -> bool
     root = int(user32.GetAncestor(candidate_hwnd, GA_ROOT) or candidate_hwnd)
     if target.hwnd and root == target.hwnd:
         return True
-    owner = user32.GetWindow(root, GW_OWNER)
-    if target.hwnd and owner == target.hwnd:
+    if target.hwnd and target.hwnd in owner_chain(root):  # its dialogs, and dialogs opened from those
         return True
     if target.hwnd and user32.IsWindow(target.hwnd):
         return False
@@ -730,13 +804,23 @@ class Win32Backend:
                 user32.AttachThreadInput(self_tid, target_tid, False)
         return True
 
-    def activate_window(self, hwnd: int) -> bool:
-        """Bring a window to the foreground for Foreground (SendInput) playback."""
+    def activate_window(self, hwnd: int, mouse: bool = False) -> bool:
+        """Bring a window to the foreground for Foreground (SendInput) playback.
+
+        mouse: only the mouse will be used, so a pop-up above the active window is ready as it is.
+        """
         if not hwnd or not user32.IsWindow(hwnd):
             return False
-        if get_foreground_root_window() == int(hwnd):
+        front = get_foreground_root_window()
+        if front == int(hwnd) or get_class_name(hwnd) in MENU_CLASSES:  # activating a menu would close it
             return True
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE if minimized
+        owners = owner_chain(hwnd)
+        if mouse and front in owners:
+            return True
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE: only when minimized, or it un-maximizes the window
+        elif not owners and not user32.IsWindowVisible(hwnd):
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW: the app was hidden in the tray
         return bool(user32.SetForegroundWindow(hwnd))
 
     def send_foreground_mouse_move(self, sx: int, sy: int) -> bool:

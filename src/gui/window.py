@@ -200,6 +200,8 @@ class MainWindow(QMainWindow):
         self._window_choices: list[WindowTarget] = []
         self._targets: list[WindowTarget] = []  # the chosen windows (several = run in all of them)
         self._extra_players: list[MacroPlayer] = []
+        self._runs_left = 0  # windows the macro is still playing in
+        self._run_messages: list[str] = []
         self._picking = 0
         self._is_closing = False
         self._live_events: list[MacroEvent] = []
@@ -863,7 +865,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_labels(self) -> None:
         self.btn_record.set_glyph("stop" if self.recorder.is_recording else "rec")
-        self.btn_play.set_glyph("stop" if self.player.is_playing else "play")
+        self.btn_play.set_glyph("stop" if self.is_playing else "play")
         self.cap_record.setText(display_hotkey(self.settings.hotkey_record))
         self.cap_play.setText(display_hotkey(self.settings.hotkey_play))
         self.cap_stop.setText(display_hotkey(self.settings.hotkey_stop))
@@ -1045,7 +1047,7 @@ class MainWindow(QMainWindow):
             "events": self._live_events if recording else self.macro.events,
             "recording": recording,
             "record_started": self._record_started_at,
-            "playing": self.player.is_playing,
+            "playing": self.is_playing,
             "play_idx": self._play_ev_idx,
         }
 
@@ -1142,7 +1144,7 @@ class MainWindow(QMainWindow):
             self._set_status("Picked this app — switch to another window next time", "warn")
 
     def set_target_to_current_window(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             return
         hwnd = get_foreground_root_window()
         target = get_window_target(hwnd) if hwnd else None
@@ -1280,7 +1282,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================== record & play
     def toggle_record(self) -> None:
-        if self.player.is_playing:
+        if self.is_playing:
             return
         self._cancel_countdown()
         if self.recorder.is_recording:
@@ -1322,9 +1324,8 @@ class MainWindow(QMainWindow):
     def toggle_play(self) -> None:
         if self.recorder.is_recording:
             return
-        if self.player.is_playing:
-            self.player.stop()
-            self._stop_extra_players()
+        if self.is_playing:
+            self._stop_players()
             return
         if self._cd_timer.isActive():
             self._cancel_countdown()
@@ -1361,28 +1362,40 @@ class MainWindow(QMainWindow):
     def _start_playback(self) -> None:
         self._play_ev_idx = 0
         self._play_started_at = time.perf_counter()
-        self.player.start(macro=self.macro, settings=self.settings, override_target=self._selected_target)
+        self._run_messages = []
+        self._runs_left = int(self.player.start(macro=self.macro, settings=self.settings,
+                                                override_target=self._selected_target))
         # More windows chosen: play the same macro into each of them at the same time (background only:
         # Foreground uses the one real mouse, so it plays in the first window).
         self._extra_players = []
         if self.settings.playback_mode == "background":
             for t in self._targets[1:]:
-                p = MacroPlayer()
-                p.start(macro=self.macro, settings=self.settings, override_target=t)
+                p = MacroPlayer(on_state_change=self._on_extra_player_state)
+                self._runs_left += int(p.start(macro=self.macro, settings=self.settings, override_target=t))
                 self._extra_players.append(p)
 
-    def _stop_extra_players(self) -> None:
-        for p in self._extra_players:
+    @property
+    def is_playing(self) -> bool:
+        """True while the macro is still running in any of the chosen windows."""
+        return any(p.is_playing for p in (self.player, *self._extra_players))
+
+    def _on_extra_player_state(self, playing: bool, message: str) -> None:  # called from the player's thread
+        if not playing:
+            self.bridge.play_state.emit(False, message)
+
+    def _stop_players(self) -> None:
+        players = (self.player, *self._extra_players)
+        for p in players:  # tell all of them first, so none keeps going while another winds down
+            p.request_stop()
+        for p in players:
             p.stop()
-        self._extra_players = []
+        self._extra_players = [p for p in self._extra_players if p.is_playing]
 
     def stop_all(self) -> None:
         self._cancel_countdown()
         if self.recorder.is_recording:
             self.toggle_record()
-        if self.player.is_playing:
-            self.player.stop()
-        self._stop_extra_players()
+        self._stop_players()
 
     def _update_record_ui(self, recording: bool) -> None:
         self._refresh_labels()
@@ -1415,6 +1428,16 @@ class MainWindow(QMainWindow):
         self.tape.update()
 
     def _update_play_ui(self, playing: bool, message: str) -> None:
+        if not playing:
+            # Each window reports its own end; the run is over when the last one has
+            self._runs_left = max(0, self._runs_left - 1)
+            self._run_messages.append(message)
+            if self._runs_left:
+                windows = "window" if self._runs_left == 1 else "windows"
+                self._set_status(f"Still playing in {self._runs_left} more {windows}…", "ok")
+                return
+            message = next((m for m in self._run_messages if m != "Playback complete."), message)
+            self._run_messages = []
         self._refresh_labels()
         self.btn_record.setEnabled(not playing)
         self.btn_play.set_active(playing)
@@ -1458,7 +1481,7 @@ class MainWindow(QMainWindow):
         self.tape.update()
 
     def delete_selected(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             return
         rows = {i.row() for i in self.table.selectionModel().selectedRows()}
         if not rows:
@@ -1469,7 +1492,7 @@ class MainWindow(QMainWindow):
         self._set_status(f"Deleted {len(rows)} step(s)", "info")
 
     def trim_mouse_moves(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             return
         before = len(self.macro.events)
         self.macro.events = [ev for ev in self.macro.events if ev.event_type != "mouse_move"]
@@ -1506,7 +1529,7 @@ class MainWindow(QMainWindow):
         return box.clickedButton() is discard
 
     def new_macro(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             self._set_status("Stop recording / playback first", "warn")
             return
         if not self._confirm_discard("start a new one"):
@@ -1518,7 +1541,7 @@ class MainWindow(QMainWindow):
         self._set_status(f"New macro — press ● REC ({display_hotkey(self.settings.hotkey_record)}) to record", "info")
 
     def clear_macro(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             return
         if not self._confirm_discard("clear it"):
             return
@@ -1549,7 +1572,7 @@ class MainWindow(QMainWindow):
         return True
 
     def load_macro_dialog(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             return
         if not self._confirm_discard("open another macro"):
             return
@@ -1646,7 +1669,7 @@ class MainWindow(QMainWindow):
         info = self._update_info
         if info is None or self._updating:
             return
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             QMessageBox.information(self, "Update", "Stop recording or playback first, then click Update now.")
             return
         if not self._confirm_discard("update"):
@@ -1736,7 +1759,7 @@ class MainWindow(QMainWindow):
         self.request_exit()
 
     def request_exit(self) -> None:
-        if self.recorder.is_recording or self.player.is_playing:
+        if self.recorder.is_recording or self.is_playing:
             self.stop_all()
         if self._confirm_discard("quit"):
             self.quit_app()
@@ -1744,8 +1767,7 @@ class MainWindow(QMainWindow):
     def quit_app(self) -> None:
         self._is_closing = True
         self.recorder.stop()
-        self.player.stop()
-        self._stop_extra_players()
+        self._stop_players()
         self.hotkeys.stop()
         self.tray.stop()
         self.close()
