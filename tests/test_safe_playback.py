@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import tkinter as tk
 from unittest.mock import MagicMock
 
 import pytest
@@ -54,11 +53,11 @@ def test_too_big_is_refused_on_save_and_keeps_the_old_file(tmp_path, monkeypatch
 
 # --- 2. reused window handles ---------------------------------------------
 def test_reused_handle_of_another_app_is_not_used(monkeypatch) -> None:
-    root = tk.Tk()
+    # A plain hidden window: a second Tk() in one test run fails now and then on Windows
+    user32 = win32_backend.user32
+    hwnd = user32.CreateWindowExW(0, "STATIC", "Real title", 0, 0, 0, 100, 100, None, None, None, None)
+    assert hwnd
     try:
-        root.withdraw()
-        root.update()
-        hwnd = int(root.wm_frame(), 16)
         pid, proc = win32_backend.get_process_info(hwnd)
         cls, title = win32_backend.get_class_name(hwnd), win32_backend.get_window_text(hwnd)
         real = WindowTarget(hwnd=7, title="Doc", process_name="notepad.exe", class_name="Notepad")
@@ -72,7 +71,7 @@ def test_reused_handle_of_another_app_is_not_used(monkeypatch) -> None:
         assert find(WindowTarget(hwnd, title, proc, "OtherClass", pid)) == 0
         assert find(WindowTarget(hwnd, "other window", proc, cls, pid + 1)) == 0  # another run, other window
     finally:
-        root.destroy()
+        user32.DestroyWindow(hwnd)
 
 
 # --- 3. closed target -----------------------------------------------------
