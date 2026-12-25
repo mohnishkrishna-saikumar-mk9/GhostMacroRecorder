@@ -477,11 +477,31 @@ def is_window_matching_target(candidate_hwnd: int, target: WindowTarget) -> bool
     return False
 
 
+def window_exists(hwnd: int) -> bool:
+    return bool(hwnd and user32.IsWindow(hwnd))
+
+
+def is_same_window(hwnd: int, target: WindowTarget) -> bool:
+    """True if hwnd is still the window that was recorded.
+
+    Windows reuses handles, so after a restart a saved one can belong to a different app.
+    """
+    if not window_exists(hwnd):
+        return False
+    pid, proc = get_process_info(hwnd)
+    if target.process_name and proc.lower() != target.process_name.lower():
+        return False
+    if target.class_name and get_class_name(hwnd) != target.class_name:
+        return False
+    # Same app but another run of it: only the title can tell its windows apart
+    return not target.pid or pid == target.pid or get_window_text(hwnd) == target.title
+
+
 def resolve_target_hwnd(target: Optional[WindowTarget], exclude_pid: Optional[int] = None) -> int:
     """Find a live HWND matching a recorded WindowTarget."""
     if not target:
         return 0
-    if target.hwnd and user32.IsWindow(target.hwnd):
+    if target.hwnd and is_same_window(target.hwnd, target):
         return int(target.hwnd)
     windows = list_visible_windows(exclude_pid=exclude_pid)
     proc_lower = target.process_name.lower()

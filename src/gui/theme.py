@@ -102,7 +102,9 @@ def stylesheet() -> str:
     QLabel#estimate {{ font-family: "{Theme.mono}"; font-size: 12px; font-weight: 700; color: {c('accent')}; }}
     QLabel#keycap {{ background: {c('key')}; color: {c('muted')}; border-radius: 4px; padding: 1px 5px;
         font-family: "{Theme.mono}"; font-size: 10px; font-weight: 700; }}
-    QLabel#chip {{ background: {c('key')}; color: {c('accent')}; border-radius: 5px; padding: 3px 8px;
+    QLabel#chip {{ background: {c('key')}; color: {c('accent')}; padding: 3px 10px 3px 14px;
+        border-top-left-radius: 9px; border-bottom-left-radius: 9px;
+        border-top-right-radius: 5px; border-bottom-right-radius: 5px;
         font-family: "{Theme.mono}"; font-size: 11px; font-weight: 700; }}
 
     QPushButton {{ border-radius: 8px; padding: 0 12px; min-height: 32px; font-size: 12px; }}

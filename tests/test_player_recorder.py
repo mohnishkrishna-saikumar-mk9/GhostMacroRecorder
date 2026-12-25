@@ -142,7 +142,8 @@ def test_player_background_and_foreground_dispatch() -> None:
         time.sleep(0.02)
 
     assert not player.is_playing
-    assert backend.send_background_mouse_button.call_count == 2
+    # 2 loops x (the recorded press + the release playback adds, as the macro has none)
+    assert backend.send_background_mouse_button.call_count == 4
     backend.send_background_mouse_button.assert_any_call(555, 100, 50, "left", True)
 
     # Ctrl was held when 'a' was pressed, and last_click_client was (100, 50)
@@ -166,7 +167,9 @@ def test_player_background_and_foreground_dispatch() -> None:
     while player.is_playing and time.time() < deadline:
         time.sleep(0.02)
 
-    backend.send_foreground_mouse_button.assert_called_with(110, 70, "left", down=True)
+    backend.send_foreground_mouse_button.assert_any_call(110, 70, "left", down=True)
+    # The macro never lets go of the button, so playback does it at the end
+    backend.send_foreground_mouse_button.assert_called_with(110, 70, "left", down=False)
 
 
 

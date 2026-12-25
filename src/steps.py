@@ -1,0 +1,134 @@
+"""Group raw key events into the steps people think in: Ctrl down, C down, C up, Ctrl up = "Ctrl + C".
+
+The recorded events are kept as they are (games need the exact press and release times);
+only the steps list, the step counts and Delete work with these groups.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from src.models import MODIFIER_KIND, MODIFIER_NAMES, MacroEvent
+
+# A key that was already down counts as part of a combo only if it overlaps the modifier this
+# long. Fast typists overlap keys for a moment ("a" still down when Shift goes down for "B").
+MIN_OVERLAP = 0.3
+
+
+@dataclass(eq=False)
+class _Press:
+    """One key from its first key_down to its key_up, including auto-repeats."""
+
+    vk: int
+    start: float
+    end: float
+    indices: list[int] = field(default_factory=list)
+    kinds: set[str] = field(default_factory=set)
+    holds: list["_Press"] = field(default_factory=list)  # modifiers held during this key
+    members: list["_Press"] = field(default_factory=list)  # keys pressed during this modifier
+    already_down: list["_Press"] = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class Step:
+    """One row of the steps list."""
+
+    indices: list[int]
+    combo: str = ""  # "Ctrl + C", or "Shift" for a modifier pressed on its own
+    held: float = 0.0
+    press: _Press | None = None
+
+
+def key_label(ev: MacroEvent) -> str:
+    """Name of the key itself: Shift+1 is "1", not "!"."""
+    if 0x41 <= ev.vk_code <= 0x5A or 0x30 <= ev.vk_code <= 0x39:
+        return chr(ev.vk_code)
+    name = ev.key_name or ev.char or f"VK_{ev.vk_code}"
+    return name.replace("_", " ").title() if len(name) > 1 else name
+
+
+def group_steps(events: list[MacroEvent]) -> list[Step]:
+    open_mods: dict[int, _Press] = {}
+    open_keys: dict[int, _Press] = {}
+    holds: list[_Press] = []
+    presses: list[_Press] = []
+
+    for i, ev in enumerate(events):
+        if ev.event_type not in ("key_down", "key_up") or not ev.vk_code:
+            continue
+        kind = MODIFIER_KIND.get(ev.vk_code)
+        group = open_mods if kind else open_keys
+        press = group.get(ev.vk_code)
+        if press is None:
+            if ev.event_type == "key_up":
+                continue  # a release on its own stays a plain row
+            press = _Press(ev.vk_code, ev.timestamp, ev.timestamp)
+            group[ev.vk_code] = press
+            if kind:
+                press.kinds = {kind}
+                press.already_down = list(open_keys.values())
+                holds.append(press)
+            else:
+                press.holds = list(open_mods.values())
+                press.kinds = {MODIFIER_KIND[m] for m in (*open_mods, *ev.modifiers) if m in MODIFIER_KIND}
+                for hold in press.holds:
+                    hold.members.append(press)
+                presses.append(press)
+        press.indices.append(i)
+        press.end = ev.timestamp
+        if ev.event_type == "key_up":
+            del group[ev.vk_code]
+
+    # Modifier added to a key that was already held (hold W, then Shift to sprint)
+    for hold in holds:
+        if hold.members:
+            continue
+        for press in hold.already_down:
+            if min(hold.end, press.end) - max(hold.start, press.start) >= MIN_OVERLAP:
+                press.kinds |= hold.kinds
+                press.holds.append(hold)
+                hold.members.append(press)
+
+    steps: list[Step] = []
+    used: set[int] = set()
+
+    def add(press: _Press, indices: list[int], label: str) -> None:
+        steps.append(Step(sorted(indices), label, press.end - press.start, press))
+        used.update(indices)
+
+    for press in presses:
+        if not press.kinds:
+            continue
+        indices = list(press.indices)
+        for hold in press.holds:  # shown with the first key of the hold
+            indices += [i for i in hold.indices if i not in used]
+        names = [name for name in MODIFIER_NAMES if name in press.kinds]
+        add(press, indices, " + ".join([*names, key_label(events[press.indices[0]])]))
+    for hold in holds:
+        if not hold.members:
+            add(hold, hold.indices, next(iter(hold.kinds)))
+    steps += [Step([i]) for i in range(len(events)) if i not in used]
+    steps.sort(key=lambda s: s.indices[0])
+    return steps
+
+
+def remove_steps(events: list[MacroEvent], chosen: list[Step]) -> list[MacroEvent]:
+    """Events without the chosen steps. A modifier stays while another step still needs it."""
+    drop: set[int] = set()
+    gone: set[int] = set()
+    holds: dict[int, _Press] = {}
+    for step in chosen:
+        if step.press is None:
+            drop.update(step.indices)
+            continue
+        drop.update(step.press.indices)
+        gone.add(id(step.press))
+        holds.update({id(h): h for h in step.press.holds})
+    for hold in holds.values():
+        if any(id(member) not in gone for member in hold.members):
+            continue
+        inside = range(hold.indices[0], hold.indices[-1] + 1)
+        if any(i not in drop and events[i].event_type.startswith(("mouse_down", "mouse_scroll")) for i in inside):
+            continue  # Ctrl + click still needs its Ctrl
+        drop.update(hold.indices)
+    return [ev for i, ev in enumerate(events) if i not in drop]

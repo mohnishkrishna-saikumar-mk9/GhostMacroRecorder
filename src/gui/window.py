@@ -35,6 +35,7 @@ from src.hotkeys import GlobalHotkeyManager, canonical_hotkey, display_hotkey
 from src.models import AppSettings, Macro, MacroEvent, WindowTarget
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
+from src.steps import remove_steps
 from src.win32_backend import get_foreground_root_window, get_window_target, list_visible_windows
 
 SETTINGS_PATH = get_settings_path()
@@ -902,7 +903,7 @@ class MainWindow(QMainWindow):
         if events and self._dirty and self._macro_file:
             name += "  •  unsaved changes"
         v["macro"].setText(name)
-        v["steps"].setText(f"{len(events):,} steps · {fmt_duration(self.macro.duration)} long" if events else "—")
+        v["steps"].setText(f"{self.model.rowCount():,} steps · {fmt_duration(self.macro.duration)} long" if events else "—")
         t = self._selected_target
         v["target"].setText(self._targets_name() if t else "Any app you click")
         mode = "In the background" if self.settings.playback_mode == "background" else "With your real mouse & keys"
@@ -929,7 +930,7 @@ class MainWindow(QMainWindow):
         speed = max(0.05, s.speed)
         gap = s.loop_delay
         loop_len = self.macro.duration / speed
-        steps = len(events)
+        steps = self.model.rowCount()
         if s.run_limit_mode == "time":
             total = s.run_duration
             cycle = loop_len + gap
@@ -941,7 +942,7 @@ class MainWindow(QMainWindow):
                 full = 1
             remainder = max(0.0, total - full * cycle)
             t0 = events[0].timestamp
-            partial = sum(1 for ev in events if (ev.timestamp - t0) / speed < remainder)
+            partial = sum(1 for st in self.model.steps if (events[st.indices[0]].timestamp - t0) / speed < remainder)
             partial = partial if partial < steps else 0
             loops = f"{full} full loop{'s' if full != 1 else ''}" + (f" + {partial} steps" if partial else "")
             self.lbl_estimate.setText(f"≈ {loops}\n≈ {full * steps + partial:,} steps in {fmt_duration(total)}")
@@ -1082,7 +1083,8 @@ class MainWindow(QMainWindow):
         self._window_choices = list_visible_windows(exclude_pid=self.own_pid)
         kept = []
         for t in self._targets:
-            match = next((w for w in self._window_choices if w.hwnd == t.hwnd), None)
+            match = next((w for w in self._window_choices
+                          if w.hwnd == t.hwnd and w.process_name == t.process_name), None)
             if match:
                 kept.append(match)
             else:
@@ -1405,7 +1407,7 @@ class MainWindow(QMainWindow):
         else:
             loop_str = f"{loop_idx}/∞" if total_loops == 0 else f"{loop_idx}/{total_loops}"
         mode = "BG" if self.settings.playback_mode == "background" else "FG"
-        self._set_status(f"Playing [{mode}] · loop {loop_str} · step {ev_idx}/{total_ev}", "ok")
+        self._set_status(f"Playing [{mode}] · loop {loop_str} · step {self.model.step_number(ev_idx - 1)}/{self.model.rowCount()}", "ok")
         self._play_ev_idx = ev_idx
         events = self.macro.events
         if events and 0 < ev_idx <= len(events):
@@ -1458,12 +1460,10 @@ class MainWindow(QMainWindow):
     def delete_selected(self) -> None:
         if self.recorder.is_recording or self.player.is_playing:
             return
-        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()}, reverse=True)
+        rows = {i.row() for i in self.table.selectionModel().selectedRows()}
         if not rows:
             return
-        for r in rows:
-            if 0 <= r < len(self.macro.events):
-                self.macro.events.pop(r)
+        self.macro.events = remove_steps(self.macro.events, [self.model.steps[r] for r in rows])
         self._set_dirty(True)
         self._rebuild_steps()
         self._set_status(f"Deleted {len(rows)} step(s)", "info")
@@ -1494,7 +1494,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
         box.setWindowTitle("Save your macro?")
-        box.setText(f"{name} ({len(self.macro.events)} steps) has unsaved changes.")
+        box.setText(f"{name} ({self.model.rowCount()} steps) has unsaved changes.")
         box.setInformativeText(f"Do you want to save it before you {action}?")
         save = box.addButton("Save it", QMessageBox.AcceptRole)
         discard = box.addButton("Throw it away", QMessageBox.DestructiveRole)
@@ -1540,7 +1540,7 @@ class MainWindow(QMainWindow):
         try:
             self.macro.name = Path(path).stem
             self.macro.save(path)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
             return False
         self._macro_file = Path(path)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import random
 import threading
 import time
 from typing import Callable, Optional
 
-from src.models import AppSettings, Macro, MacroEvent, WindowTarget
+from src.models import MODIFIER_KIND, AppSettings, Macro, MacroEvent, WindowTarget
 from src.win32_backend import (
     MK_LBUTTON,
     MK_MBUTTON,
@@ -16,12 +17,44 @@ from src.win32_backend import (
     client_to_screen,
     get_client_size,
     resolve_target_hwnd,
+    window_exists,
 )
 
-CTRL_VKS = {0x11, 0xA2, 0xA3}  # VK_CONTROL, VK_LCONTROL, VK_RCONTROL
-ALT_VKS = {0x12, 0xA4, 0xA5}   # VK_MENU, VK_LMENU, VK_RMENU
-SHIFT_VKS = {0x10, 0xA0, 0xA1}  # VK_SHIFT, VK_LSHIFT, VK_RSHIFT
+EXTENDED_MODIFIERS = {0xA3, 0xA5, 0x5B, 0x5C}  # right Ctrl, right Alt, both Windows keys
 BUTTON_MASK = {"left": MK_LBUTTON, "right": MK_RBUTTON, "middle": MK_MBUTTON}
+
+
+class _TargetMissing(Exception):
+    """The window a step belongs to isn't open."""
+
+
+class _HeldInput:
+    """What the macro is holding down right now, so combos stay together and nothing is left stuck."""
+
+    def __init__(self) -> None:
+        self.keys: dict[int, tuple[MacroEvent, int]] = {}  # vk -> (press, window)
+        self.buttons: dict[str, tuple[MacroEvent, int]] = {}
+        self.added: dict[int, list[int]] = {}  # key -> modifiers we pressed for it ourselves
+
+    def holds(self, kind: str) -> bool:
+        return any(MODIFIER_KIND.get(vk) == kind for vk in self.keys)
+
+    def update(self, ev: MacroEvent, hwnd: int) -> None:
+        if ev.event_type == "key_down":
+            self.keys.setdefault(ev.vk_code, (ev, hwnd))
+        elif ev.event_type == "key_up":
+            self.keys.pop(ev.vk_code, None)
+        elif ev.event_type == "mouse_down":
+            self.buttons[(ev.button or "left").lower()] = (ev, hwnd)
+        elif ev.event_type == "mouse_up":
+            self.buttons.pop((ev.button or "left").lower(), None)
+
+    @property
+    def buttons_mask(self) -> int:
+        mask = 0
+        for name in self.buttons:
+            mask |= BUTTON_MASK.get(name, 0)
+        return mask
 
 
 class MacroPlayer:
@@ -35,11 +68,16 @@ class MacroPlayer:
         client_to_screen_fn: Callable[[int, int, int], tuple[int, int]] = client_to_screen,
         on_progress: Optional[Callable[[int, int, int, int], None]] = None,
         on_state_change: Optional[Callable[[bool, str], None]] = None,
+        window_exists_fn: Optional[Callable[[int], bool]] = None,
     ) -> None:
         self.backend = backend or Win32Backend()
         self._resolve_hwnd = resolve_hwnd_fn
         self._get_client_size = get_client_size_fn
         self._client_to_screen = client_to_screen_fn
+        if window_exists_fn is None:  # made-up handles from a custom resolver can't be checked
+            window_exists_fn = window_exists if resolve_hwnd_fn is resolve_target_hwnd else lambda _h: True
+        self._window_exists = window_exists_fn
+        self._last_point = (0, 0)  # where the real mouse was last sent
         self.on_progress = on_progress
         self.on_state_change = on_state_change
 
@@ -91,15 +129,21 @@ class MacroPlayer:
         ev: MacroEvent,
         default_target: Optional[WindowTarget],
         override_target: Optional[WindowTarget],
-        hwnd_cache: dict[tuple[int, str, str], int],
-    ) -> int:
+        hwnd_cache: dict[tuple[int, str, str], tuple[int, float]],
+    ) -> tuple[int, Optional[WindowTarget]]:
+        """Return (window, target). (0, target) means the target isn't open right now."""
         target = override_target or ev.target or default_target
         if not target:
-            return 0
+            return 0, None
         key = (target.hwnd, target.process_name, target.title)
-        if key not in hwnd_cache:
-            hwnd_cache[key] = self._resolve_hwnd(target)
-        return hwnd_cache[key]
+        hwnd, looked_at = hwnd_cache.get(key, (0, float("-inf")))
+        if hwnd and self._window_exists(hwnd):
+            return hwnd, target
+        now = time.monotonic()
+        if hwnd or now - looked_at > 1.0:  # searching every window is slow: once a second at most
+            hwnd = self._resolve_hwnd(target)
+            hwnd_cache[key] = (hwnd, now)
+        return hwnd, target
 
     def _run_loop(
         self,
@@ -121,19 +165,19 @@ class MacroPlayer:
         speed = max(0.05, float(settings.speed))
         humanize = max(0.0, min(0.5, float(getattr(settings, "humanize_pct", 0)) / 100.0))
         status_msg = "Playback complete."
+        skipped, missing_app = 0, ""
 
+        held = _HeldInput()
+        last_click_by_hwnd: dict[int, tuple[int, int]] = {}
         try:
             while not self._stop_event.is_set():
                 loop_idx += 1
                 if total_loops > 0 and loop_idx > total_loops:
                     break
 
-                hwnd_cache: dict[tuple[int, str, str], int] = {}
-                last_click_by_hwnd: dict[int, tuple[int, int]] = {}
-                ctrl_held = False
-                alt_held = False
-                shift_held = False
-                buttons_mask = 0
+                hwnd_cache: dict[tuple[int, str, str], tuple[int, float]] = {}
+                last_click_by_hwnd = {}
+                held = _HeldInput()
                 prev_ts = events[0].timestamp
 
                 for idx, ev in enumerate(events):
@@ -155,37 +199,23 @@ class MacroPlayer:
                     if delta > 0 and self._stop_event.wait(timeout=delta):
                         break
 
-                    if ev.event_type in ("key_down", "key_up"):
-                        is_down = ev.event_type == "key_down"
-                        if ev.vk_code in CTRL_VKS:
-                            ctrl_held = is_down
-                        elif ev.vk_code in ALT_VKS:
-                            alt_held = is_down
-                        elif ev.vk_code in SHIFT_VKS:
-                            shift_held = is_down
-                    elif ev.event_type in ("mouse_down", "mouse_up"):
-                        bit = BUTTON_MASK.get((ev.button or "left").lower(), 0)
-                        if ev.event_type == "mouse_down":
-                            buttons_mask |= bit
-                        else:
-                            buttons_mask &= ~bit
-
-                    hwnd = self._resolve_event_hwnd(
-                        ev, macro.default_target, override_target, hwnd_cache
-                    )
-                    self._dispatch_event(
-                        ev=ev,
-                        hwnd=hwnd,
-                        settings=settings,
-                        last_click_by_hwnd=last_click_by_hwnd,
-                        ctrl_held=ctrl_held,
-                        alt_held=alt_held,
-                        shift_held=shift_held,
-                        buttons_mask=buttons_mask,
-                    )
+                    if not self._release_in_closed_window(ev, settings, held):
+                        hwnd, target = self._resolve_event_hwnd(
+                            ev, macro.default_target, override_target, hwnd_cache
+                        )
+                        if hwnd or target is None:
+                            self._play_event(ev, hwnd, settings, last_click_by_hwnd, held)
+                        elif ev.event_type in ("mouse_down", "mouse_scroll", "key_down"):
+                            missing_app = target.process_name or target.title or "the target window"
+                            if settings.playback_mode != "background":
+                                # Real clicks and keys would land in whatever window is there instead
+                                raise _TargetMissing(f"Stopped: {missing_app} isn't open. Open it and play again.")
+                            skipped += 1
 
                     if self.on_progress:
                         self.on_progress(loop_idx, total_loops, idx + 1, total_events)
+
+                self._release_all(settings, last_click_by_hwnd, held)
 
                 if self._stop_event.is_set():
                     status_msg = "Playback stopped."
@@ -204,13 +234,111 @@ class MacroPlayer:
                         break
             if self._stop_event.is_set():
                 status_msg = "Playback stopped."
+            elif skipped:
+                status_msg = (f"{status_msg.rstrip('.')} — but {missing_app} wasn't open, "
+                              f"so {skipped:,} action{'s were' if skipped != 1 else ' was'} skipped.")
+        except _TargetMissing as exc:
+            status_msg = str(exc)
         except Exception as exc:
             status_msg = f"Playback error: {exc}"
         finally:
+            self._release_all(settings, last_click_by_hwnd, held)
             with self._lock:
                 self._playing = False
             if self.on_state_change:
                 self.on_state_change(False, status_msg)
+
+    def _release_in_closed_window(self, ev: MacroEvent, settings: AppSettings, held: _HeldInput) -> bool:
+        """Handle a release whose press went to a window that has closed since (e.g. a menu)."""
+        if ev.event_type == "mouse_up":
+            press = held.buttons.get((ev.button or "left").lower())
+        elif ev.event_type == "key_up":
+            press = held.keys.get(ev.vk_code)
+        else:
+            return False
+        if press is None or not press[1] or self._window_exists(press[1]):
+            return False
+        if settings.playback_mode == "background":
+            held.update(ev, 0)  # the window took its state with it
+        else:
+            self._play_event(self._at_last_point(ev), 0, settings, {}, held)
+        return True
+
+    def _at_last_point(self, ev: MacroEvent) -> MacroEvent:
+        """The same event at the spot the mouse is already at, for use without a window."""
+        return replace(ev, screen_x=self._last_point[0], screen_y=self._last_point[1])
+
+    def _play_event(
+        self,
+        ev: MacroEvent,
+        hwnd: int,
+        settings: AppSettings,
+        last_click_by_hwnd: dict[int, tuple[int, int]],
+        held: _HeldInput,
+    ) -> None:
+        """Send one event, making sure a combo's modifiers are down before its key."""
+
+        def send(event: MacroEvent, window: int) -> None:
+            held.update(event, window)
+            self._dispatch_event(
+                ev=event,
+                hwnd=window,
+                settings=settings,
+                last_click_by_hwnd=last_click_by_hwnd,
+                ctrl_held=held.holds("Ctrl"),
+                alt_held=held.holds("Alt"),
+                shift_held=held.holds("Shift"),
+                buttons_mask=held.buttons_mask,
+            )
+
+        if ev.event_type == "key_down" and ev.vk_code in MODIFIER_KIND:
+            for added in held.added.values():  # the macro holds this modifier itself from here on
+                if ev.vk_code in added:
+                    added.remove(ev.vk_code)
+        elif ev.event_type == "key_down" and ev.vk_code not in held.keys:
+            missing = [vk for vk in ev.modifiers if not held.holds(MODIFIER_KIND[vk])]
+            for vk in missing:
+                send(MacroEvent(timestamp=ev.timestamp, event_type="key_down", target=ev.target, vk_code=vk,
+                                is_extended=vk in EXTENDED_MODIFIERS), hwnd)
+            if missing:
+                held.added[ev.vk_code] = missing
+                if settings.playback_mode != "background":
+                    time.sleep(0.015)  # about one game frame, so the modifier is seen first
+        send(ev, hwnd)
+        if ev.event_type == "key_up":
+            for vk in reversed(held.added.pop(ev.vk_code, [])):
+                needed = any(vk in down.modifiers for down, _w in held.keys.values())
+                if vk in held.keys and not needed:
+                    down, window = held.keys[vk]
+                    send(replace(down, event_type="key_up"), window)
+                elif needed:  # hand it to a key that is still down
+                    other = next(k for k, (down, _w) in held.keys.items() if vk in down.modifiers)
+                    held.added.setdefault(other, []).append(vk)
+
+    def _release_all(
+        self,
+        settings: AppSettings,
+        last_click_by_hwnd: dict[int, tuple[int, int]],
+        held: _HeldInput,
+    ) -> None:
+        """Let go of everything still held, so Stop never leaves Ctrl or a mouse button stuck."""
+        foreground = settings.playback_mode != "background"
+        ups = []
+        for ev, hwnd in held.buttons.values():
+            up = replace(ev, event_type="mouse_up")
+            gone = foreground and hwnd and not self._window_exists(hwnd)
+            ups.append((self._at_last_point(up), 0) if gone else (up, hwnd))
+        # Real key releases need no window: don't pull the target to the front just for them
+        ups += [(replace(ev, event_type="key_up"), 0 if foreground else hwnd)
+                for ev, hwnd in reversed(list(held.keys.values()))]
+        held.added.clear()
+        for ev, hwnd in ups:
+            held.update(ev, hwnd)
+            try:
+                self._dispatch_event(ev, hwnd, settings, last_click_by_hwnd, held.holds("Ctrl"),
+                                     held.holds("Alt"), held.holds("Shift"), held.buttons_mask)
+            except Exception:
+                pass  # keep releasing the rest
 
     def _dispatch_event(
         self,
@@ -259,6 +387,8 @@ class MacroPlayer:
             sx, sy = self._client_to_screen(hwnd, cx, cy)
         else:
             sx, sy = ev.screen_x, ev.screen_y
+        if ev.event_type.startswith("mouse"):
+            self._last_point = (sx, sy)
 
         if ev.event_type == "mouse_move":
             self.backend.send_foreground_mouse_move(sx, sy)

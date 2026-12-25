@@ -116,9 +116,9 @@ def click_macro() -> Macro:
 
 def test_scale_on_resize_moves_click_with_window() -> None:
     backend, _, _ = run(click_macro(), client_size=(400, 200), scale_coordinates=True)
-    backend.send_background_mouse_button.assert_called_with(555, 200, 100, "left", True)
+    backend.send_background_mouse_button.assert_any_call(555, 200, 100, "left", True)
 
 
 def test_scale_off_keeps_original_pixels() -> None:
     backend, _, _ = run(click_macro(), client_size=(400, 200), scale_coordinates=False)
-    backend.send_background_mouse_button.assert_called_with(555, 100, 50, "left", True)
+    backend.send_background_mouse_button.assert_any_call(555, 100, 50, "left", True)

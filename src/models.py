@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
@@ -12,8 +13,18 @@ ALLOWED_EVENT_TYPES = frozenset(
     {"mouse_down", "mouse_up", "mouse_move", "mouse_scroll", "key_down", "key_up"}
 )
 ALLOWED_BUTTONS = frozenset({"", "left", "right", "middle"})
-MAX_MACRO_FILE_BYTES = 10 * 1024 * 1024
-MAX_MACRO_EVENTS = 100_000
+# Virtual-key codes of the modifier keys -> the name shown in a combo
+MODIFIER_NAMES = ("Ctrl", "Alt", "Shift", "Win")
+MODIFIER_KIND = {
+    0x11: "Ctrl", 0xA2: "Ctrl", 0xA3: "Ctrl",
+    0x12: "Alt", 0xA4: "Alt", 0xA5: "Alt",
+    0x10: "Shift", 0xA0: "Shift", 0xA1: "Shift",
+    0x5B: "Win", 0x5C: "Win",
+}
+# Room for hours of recorded mouse movement; these only guard against files that aren't real macros.
+# save() checks them too, so anything that can be saved can be opened again.
+MAX_MACRO_FILE_BYTES = 256 * 1024 * 1024
+MAX_MACRO_EVENTS = 500_000
 
 
 @dataclass
@@ -76,6 +87,7 @@ class MacroEvent:
     char: str = ""
     scan_code: int = 0
     is_extended: bool = False
+    modifiers: list[int] = field(default_factory=list)  # modifier keys held when this key went down
 
     def resolve_client_coords(
         self, current_width: int, current_height: int, scale: bool = True
@@ -109,6 +121,8 @@ class MacroEvent:
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["target"] = self.target.to_dict() if self.target else None
+        if not self.modifiers:
+            del data["modifiers"]
         return data
 
     @classmethod
@@ -124,6 +138,10 @@ class MacroEvent:
         timestamp = max(0.0, float(data.get("timestamp", 0.0)))
         vk_code = max(0, min(0xFF, int(data.get("vk_code", 0))))
         char = str(data.get("char", ""))[:1]
+        raw_mods = data.get("modifiers") or []
+        if not isinstance(raw_mods, list):
+            raise ValueError("Macro event 'modifiers' must be a list.")
+        modifiers = [vk for vk in dict.fromkeys(int(m) for m in raw_mods) if vk in MODIFIER_KIND]
         return cls(
             timestamp=timestamp,
             event_type=event_type,
@@ -142,6 +160,7 @@ class MacroEvent:
             char=char,
             scan_code=max(0, min(0xFF, int(data.get("scan_code", 0)))),
             is_extended=bool(data.get("is_extended", False)),
+            modifiers=modifiers,
         )
 
 
@@ -161,22 +180,36 @@ class Macro:
         return max(0.0, self.events[-1].timestamp - self.events[0].timestamp)
 
     def save(self, path: str | Path) -> Path:
+        """Write the macro. Raises ValueError if it is too big to be opened again."""
         target_path = Path(path)
         target_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        if len(self.events) > MAX_MACRO_EVENTS:
+            raise ValueError(f"This macro has {len(self.events):,} events; the most a file can hold is "
+                             f"{MAX_MACRO_EVENTS:,}. Use Trim moves, or delete some steps, and save again.")
+        head = json.dumps({
             "name": self.name,
             "version": self.version,
             "default_target": self.default_target.to_dict() if self.default_target else None,
-            "events": [ev.to_dict() for ev in self.events],
-        }
-        target_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        })
+        # One event per line: still readable, and about a third smaller than indented JSON
+        lines = ",\n".join(json.dumps(ev.to_dict(), separators=(",", ":")) for ev in self.events)
+        data = f'{head[:-1]}, "events": [\n{lines}\n]}}\n'.encode("utf-8")
+        if len(data) > MAX_MACRO_FILE_BYTES:
+            raise ValueError("This macro is too big to save. Use Trim moves, or delete some steps, and save again.")
+        # Write beside it, then swap: a full disk or a crash can't destroy the previous version
+        partial = target_path.with_name(target_path.name + ".tmp")
+        try:
+            partial.write_bytes(data)
+            os.replace(partial, target_path)
+        finally:
+            partial.unlink(missing_ok=True)
         return target_path
 
     @classmethod
     def load(cls, path: str | Path) -> Macro:
         src_path = Path(path)
         if src_path.stat().st_size > MAX_MACRO_FILE_BYTES:
-            raise ValueError("Macro file exceeds maximum allowed size (10 MB).")
+            raise ValueError(f"Macro file exceeds maximum allowed size ({MAX_MACRO_FILE_BYTES // 1024 ** 2} MB).")
         data = json.loads(src_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             raise ValueError("Macro file root must be a JSON object.")

@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.gui.theme import LANE_OF, LANES, Theme
-from src.models import MacroEvent, WindowTarget
+from src.models import MODIFIER_KIND, MacroEvent, WindowTarget
+from src.steps import Step, group_steps
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -376,26 +377,69 @@ class StepsModel(QAbstractTableModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.events: list[MacroEvent] = []
+        self.steps: list[Step] = []
         self._rows: list[tuple] = []
+        self._step_of: list[int] = []  # event index -> step number (from 1)
+        self._reset_tail()
+
+    def _reset_tail(self) -> None:
+        # While recording, only the steps since all keys were last up can still change
+        self._tail_event = len(self.events)
+        self._tail_row = len(self._rows)
+        self._open: set[int] = set()
 
     @staticmethod
-    def _row(i: int, ev: MacroEvent) -> tuple:
-        action, details = ev.summary()
+    def _row(i: int, step: Step, events: list[MacroEvent]) -> tuple:
+        ev = events[step.indices[0]]
+        if step.combo:
+            alone = MODIFIER_KIND.get(ev.vk_code) == step.combo
+            action = "Key Press" if alone else "Key Combo"
+            details = step.combo + (f"  ·  held {step.held:.1f}s" if step.held >= 0.5 else "")
+        else:
+            action, details = ev.summary()
         target = ev.target.display_label if ev.target else "—"
         return (str(i), f"{ev.timestamp:.3f}", action, target, details, LANE_OF.get(ev.event_type, "move"))
 
     def set_events(self, events: list[MacroEvent]) -> None:
         self.beginResetModel()
         self.events = list(events)
-        self._rows = [self._row(i, ev) for i, ev in enumerate(self.events, start=1)]
+        self.steps = group_steps(self.events)
+        self._rows = [self._row(i, step, self.events) for i, step in enumerate(self.steps, start=1)]
+        self._step_of = [0] * len(self.events)
+        for number, step in enumerate(self.steps, start=1):
+            for i in step.indices:
+                self._step_of[i] = number
+        self._reset_tail()
         self.endResetModel()
 
+    def step_number(self, event_index: int) -> int:
+        """Which step an event belongs to (from 1)."""
+        return self._step_of[event_index] if 0 <= event_index < len(self._step_of) else 0
+
     def append(self, ev: MacroEvent) -> None:
-        n = len(self._rows)
-        self.beginInsertRows(QModelIndex(), n, n)
+        """Add a live event. A key that completes a combo updates that combo's row."""
         self.events.append(ev)
-        self._rows.append(self._row(n + 1, ev))
-        self.endInsertRows()
+        if ev.event_type == "key_down":
+            self._open.add(ev.vk_code)
+        elif ev.event_type == "key_up":
+            self._open.discard(ev.vk_code)
+        tail = self.events[self._tail_event:]
+        first, had = self._tail_row, len(self._rows) - self._tail_row
+        rows = [self._row(first + n, step, tail) for n, step in enumerate(group_steps(tail), start=1)]
+        if len(rows) < had:
+            self.beginRemoveRows(QModelIndex(), first + len(rows), first + had - 1)
+            del self._rows[first + len(rows):]
+            self.endRemoveRows()
+        shared = min(had, len(rows))
+        if shared and self._rows[first:first + shared] != rows[:shared]:
+            self._rows[first:first + shared] = rows[:shared]
+            self.dataChanged.emit(self.index(first, 0), self.index(first + shared - 1, 4))
+        if len(rows) > had:
+            self.beginInsertRows(QModelIndex(), first + had, first + len(rows) - 1)
+            self._rows.extend(rows[had:])
+            self.endInsertRows()
+        if not self._open or len(tail) > 2000:
+            self._reset_tail()
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._rows)
@@ -595,7 +639,7 @@ class TargetField(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedHeight(40)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 0, 10, 0)
+        lay.setContentsMargins(0, 0, 10, 0)  # the chip fills the left end, up to the border
         lay.setSpacing(10)
         self.chip = QLabel()
         self.chip.setObjectName("chip")

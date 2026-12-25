@@ -10,7 +10,7 @@ from typing import Callable, Optional
 from pynput import keyboard, mouse
 
 from src.hotkeys import canonical_hotkey, held_modifier_combo
-from src.models import MacroEvent, WindowTarget
+from src.models import MODIFIER_KIND, MacroEvent, WindowTarget
 from src.win32_backend import (
     get_client_size,
     get_foreground_root_window,
@@ -19,6 +19,7 @@ from src.win32_backend import (
     is_sensitive_window,
     is_window_matching_target,
     screen_to_client,
+    user32,
 )
 
 EXTENDED_VK_CODES = {
@@ -70,7 +71,8 @@ def normalize_hotkey_name(key: keyboard.Key | keyboard.KeyCode) -> str:
         return char.upper()
     vk = getattr(key, "vk", None)
     if vk:
-        return f"VK_{vk}"
+        # With Ctrl or Alt held, Windows gives no character: name letters and digits by key code
+        return chr(vk) if 0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39 else f"VK_{vk}"
     return ""
 
 
@@ -99,9 +101,18 @@ class MacroRecorder:
         self._last_move_ts = 0.0
         self._last_move_pos: Optional[tuple[int, int]] = None
         self._window_cache: dict[int, WindowTarget] = {}
+        self._reset_held()
 
         self._mouse_listener: Optional[mouse.Listener] = None
         self._key_listener: Optional[keyboard.Listener] = None
+
+    def _reset_held(self) -> None:
+        # Modifiers physically down now, in any window -> time of their last event
+        self._held_mods: dict[int, float] = {}
+        # Keys and buttons whose press was recorded -> the window it was recorded in
+        self._down_keys: dict[int, WindowTarget] = {}
+        self._down_buttons: dict[str, WindowTarget] = {}
+        self._last_key_at = 0.0
 
     @property
     def is_recording(self) -> bool:
@@ -146,6 +157,12 @@ class MacroRecorder:
             self._last_move_ts = 0.0
             self._last_move_pos = None
             self._window_cache.clear()
+            self._reset_held()
+            now = time.perf_counter()
+            for vk in (0xA2, 0xA3, 0xA4, 0xA5, 0xA0, 0xA1, 0x5B, 0x5C):
+                if user32.GetAsyncKeyState(vk) & 0x8000:
+                    self._held_mods[vk] = now
+            self._last_key_at = now
             self._recording = True
 
         self._mouse_listener = mouse.Listener(
@@ -173,6 +190,7 @@ class MacroRecorder:
             key_listener = self._key_listener
             self._mouse_listener = None
             self._key_listener = None
+            self._drop_trailing_modifiers()
             snapshot = list(self._events)
 
         if mouse_listener:
@@ -183,6 +201,14 @@ class MacroRecorder:
         if self.on_state_change:
             self.on_state_change(False)
         return snapshot
+
+    def _drop_trailing_modifiers(self) -> None:
+        """Forget modifiers pressed last and never released: they belong to the hotkey that stopped us."""
+        while self._events:
+            ev = self._events[-1]
+            if ev.event_type != "key_down" or ev.vk_code not in MODIFIER_KIND:
+                return
+            self._events.pop()
 
     def _get_cached_target(self, hwnd: int) -> Optional[WindowTarget]:
         if not hwnd:
@@ -265,13 +291,18 @@ class MacroRecorder:
     def _handle_click(self, x: int, y: int, button: mouse.Button, pressed: bool) -> None:
         if not self._recording:
             return
-        hwnd = get_root_window_at_point(x, y)
-        target = self._accept_hwnd(hwnd)
-        if not target:
-            return
         btn_name = getattr(button, "name", "left")
         if btn_name not in ("left", "right", "middle"):
             btn_name = "left"
+        if pressed:
+            target = self._accept_hwnd(get_root_window_at_point(x, y))
+            if target:
+                self._down_buttons[btn_name] = target
+        else:
+            # Always pair a recorded press with its release, even when the drag ends outside the window
+            target = self._down_buttons.pop(btn_name, None)
+        if not target:
+            return
         ev_type = "mouse_down" if pressed else "mouse_up"
         self._append_event(self._build_mouse_event(ev_type, x, y, target, button=btn_name))
 
@@ -291,14 +322,21 @@ class MacroRecorder:
     def _handle_key_event(self, key: keyboard.Key | keyboard.KeyCode, down: bool) -> None:
         if not self._recording:
             return
-        base = normalize_hotkey_name(key).replace("_", "")
-        if base in self._ignored_hotkeys or held_modifier_combo(base) in self._ignored_hotkeys:
-            return
-        hwnd = get_foreground_root_window()
-        target = self._accept_hwnd(hwnd)
+        vk, key_name, char, is_ext = extract_key_info(key)
+        is_modifier = vk in MODIFIER_KIND
+        self._track_modifiers(vk, down)
+        if down:
+            base = normalize_hotkey_name(key).replace("_", "")
+            if not is_modifier and self._is_ignored(base):
+                return
+            target = self._accept_hwnd(get_foreground_root_window())
+            if target:
+                self._down_keys.setdefault(vk, target)
+        else:
+            # Always pair a recorded press with its release, even after switching windows (Alt+Tab)
+            target = self._down_keys.pop(vk, None)
         if not target:
             return
-        vk, key_name, char, is_ext = extract_key_info(key)
         ev = MacroEvent(
             timestamp=round(time.perf_counter() - self._start_time, 4),
             event_type="key_down" if down else "key_up",
@@ -315,8 +353,30 @@ class MacroRecorder:
             key_name=key_name,
             char=char,
             is_extended=is_ext,
+            modifiers=list(self._held_mods) if down and not is_modifier else [],
         )
         self._append_event(ev)
+
+    def _track_modifiers(self, vk: int, down: bool) -> None:
+        now = time.perf_counter()
+        if now - self._last_key_at > 1.0:
+            # A release can be missed (e.g. a Windows security screen); re-check after a pause.
+            # Not during fast typing: this runs slightly after the key, when Ctrl may be up already.
+            for held in list(self._held_mods):
+                if not user32.GetAsyncKeyState(held) & 0x8000:
+                    del self._held_mods[held]
+        self._last_key_at = now
+        if vk in MODIFIER_KIND:
+            if down:
+                self._held_mods[vk] = now
+            else:
+                self._held_mods.pop(vk, None)
+
+    def _is_ignored(self, base: str) -> bool:
+        """True for Ghost's own hotkeys, alone or with the modifiers held now."""
+        held = [MODIFIER_KIND[vk].upper() for vk in self._held_mods if MODIFIER_KIND[vk] != "Win"]
+        combos = {base, canonical_hotkey("+".join([*held, base])), held_modifier_combo(base)}
+        return not combos.isdisjoint(self._ignored_hotkeys)
 
     def _handle_key_press(self, key: keyboard.Key | keyboard.KeyCode) -> None:
         self._handle_key_event(key, down=True)

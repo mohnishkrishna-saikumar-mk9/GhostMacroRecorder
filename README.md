@@ -157,6 +157,7 @@ new GitHub Release automatically.
 main.py                  entry point
 src/ui.py                interface (tape deck, steps list, settings)
 src/recorder.py          input capture
+src/steps.py             shows key combos (Ctrl + C) as one step
 src/player.py            playback engine (repeat / timed runs)
 src/win32_backend.py     Win32 background & foreground input
 src/hotkeys.py           global hotkeys
