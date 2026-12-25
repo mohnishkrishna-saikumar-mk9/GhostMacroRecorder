@@ -36,7 +36,8 @@ from src.models import AppSettings, Macro, MacroEvent, WindowTarget
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
 from src.steps import remove_steps
-from src.win32_backend import get_foreground_root_window, get_window_target, list_visible_windows
+from src.win32_backend import (get_foreground_root_window, get_window_target, is_on_other_desktop,
+                               list_visible_windows)
 
 SETTINGS_PATH = get_settings_path()
 MACROS_DIR = get_macros_dir()
@@ -174,7 +175,7 @@ class HotkeyField(QPushButton):
 class MainWindow(QMainWindow):
     ENGINE_HELP = {
         "Background": "Plays inside the target window on its own. Your mouse and keyboard stay free — "
-        "keep working in other apps while it runs.",
+        "keep working in other apps, or on another desktop, while it runs.",
         "Foreground": "Moves your real mouse and presses real keys, like a person would. Don't touch "
         "the PC while it plays. Use this if an app ignores Background mode.",
     }
@@ -1295,7 +1296,7 @@ class MainWindow(QMainWindow):
             self._set_dirty(bool(events))
             self._rebuild_steps()
             if self.settings.minimize_on_record:
-                self.show_from_tray()
+                self._show_after_run()
             return
         if not self._confirm_discard("start a new recording"):
             return
@@ -1458,7 +1459,7 @@ class MainWindow(QMainWindow):
                     except Exception:
                         pass
             if self.settings.minimize_on_play and not self._is_closing:
-                self.show_from_tray()
+                self._show_after_run()
         self.tape.update()
 
     # ================================================================== steps list
@@ -1724,6 +1725,13 @@ class MainWindow(QMainWindow):
         anim.setEndValue(1.0)
         anim.start()
         self._fade_in = anim
+
+    def _show_after_run(self) -> None:
+        """Bring Ghost back, but never pull the user away from the desktop they are on now."""
+        if is_on_other_desktop(self._hwnd()):
+            user32.ShowWindow(self._hwnd(), 4)  # SW_SHOWNOACTIVATE: back from minimized, without switching to it
+        else:
+            self.show_from_tray()
 
     def show_from_tray(self) -> None:
         if self.isMinimized():

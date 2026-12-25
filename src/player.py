@@ -363,6 +363,12 @@ class MacroPlayer:
                 buttons_mask=held.buttons_mask,
             )
 
+        if hwnd and settings.playback_mode != "background":
+            in_front = self.backend.activate_window(hwnd, mouse=ev.event_type.startswith("mouse"))
+            if in_front is False and self.backend.is_on_other_desktop(hwnd) is True:
+                # Real clicks and keys would land in whatever is on the desktop in view
+                raise _TargetMissing("Stopped: the app is on another desktop. Switch to that desktop and play again, "
+                                     "or use Background mode.")
         if ev.event_type == "key_down" and ev.vk_code in MODIFIER_KIND:
             for added in held.added.values():  # the macro holds this modifier itself from here on
                 if ev.vk_code in added:

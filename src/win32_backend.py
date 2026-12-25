@@ -6,13 +6,16 @@ import ctypes
 from ctypes import wintypes
 import os
 import re
+import time
 from typing import Optional
+import uuid
 
 from src.models import WindowTarget
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+ole32 = ctypes.WinDLL("ole32")
 
 # Constants
 GA_ROOT = 2
@@ -276,6 +279,12 @@ dwmapi.DwmGetWindowAttribute.argtypes = [
     wintypes.DWORD,
 ]
 dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+ole32.CoInitializeEx.restype = ctypes.c_long
+ole32.CoUninitialize.argtypes = []
+ole32.CoUninitialize.restype = None
+ole32.CoCreateInstance.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+ole32.CoCreateInstance.restype = ctypes.c_long
 
 
 def enable_dpi_awareness() -> None:
@@ -449,7 +458,7 @@ def find_popup(target: WindowTarget, main_hwnd: int, loose: bool = False, known:
     found: list[int] = []
 
     def callback(hwnd: int, _lparam: int) -> bool:
-        if belongs(hwnd) and not _is_window_cloaked(hwnd):
+        if belongs(hwnd) and not _is_hidden_by_windows(hwnd):
             found.append(int(hwnd))
         return True
 
@@ -483,6 +492,7 @@ def get_foreground_root_window() -> int:
 
 
 def _is_window_cloaked(hwnd: int) -> bool:
+    """True if Windows keeps this window off the screen: a sleeping Store app, or one on another desktop."""
     cloaked = wintypes.DWORD(0)
     res = dwmapi.DwmGetWindowAttribute(
         hwnd, DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked)
@@ -490,15 +500,51 @@ def _is_window_cloaked(hwnd: int) -> bool:
     return res == 0 and cloaked.value != 0
 
 
+def _guid(text: str) -> ctypes.Array:
+    return (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+
+_CLSID_VIRTUAL_DESKTOP_MANAGER = _guid("aa509086-5ca9-4c25-8f95-589d3c07b48a")
+_IID_VIRTUAL_DESKTOP_MANAGER = _guid("a5cd92ff-29be-454c-8d04-d82879fb3f1b")
+
+
+def is_on_other_desktop(hwnd: int) -> bool:
+    """True if the window is open on a Windows desktop (Task View) other than the one in view."""
+    if not hwnd or not _is_window_cloaked(hwnd):
+        return False  # quick answer for nearly every window
+    started = ole32.CoInitializeEx(None, 2) >= 0  # negative: this thread already uses COM in another way
+    manager = ctypes.c_void_p()
+    try:
+        if ole32.CoCreateInstance(_CLSID_VIRTUAL_DESKTOP_MANAGER, None, 7, _IID_VIRTUAL_DESKTOP_MANAGER,
+                                  ctypes.byref(manager)) < 0 or not manager:
+            return False
+        methods = ctypes.cast(ctypes.cast(manager, ctypes.POINTER(ctypes.c_void_p))[0],
+                              ctypes.POINTER(ctypes.c_void_p))
+        in_view, desktop = wintypes.BOOL(), (ctypes.c_ubyte * 16)()
+        call = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, wintypes.HWND, ctypes.c_void_p)
+        try:
+            for window in (hwnd, *owner_chain(hwnd)):  # Windows only knows the desktop of a dialog's main window
+                if call(methods[4])(manager, window, desktop) >= 0 and any(desktop):
+                    return call(methods[3])(manager, window, ctypes.byref(in_view)) >= 0 and not in_view.value
+            return False
+        finally:
+            ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(methods[2])(manager)  # Release
+    finally:
+        if started:
+            ole32.CoUninitialize()
+
+
+def _is_hidden_by_windows(hwnd: int) -> bool:
+    return _is_window_cloaked(hwnd) and not is_on_other_desktop(hwnd)
+
+
 def list_visible_windows(exclude_pid: Optional[int] = None) -> list[WindowTarget]:
-    """Enumerate top-level visible desktop application windows."""
+    """List the open app windows, including those on other Windows desktops."""
     results: list[WindowTarget] = []
     enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def callback(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
-            return True
-        if _is_window_cloaked(hwnd):
             return True
         title = get_window_text(hwnd).strip()
         if not title or title == "Program Manager":
@@ -511,6 +557,8 @@ def list_visible_windows(exclude_pid: Optional[int] = None) -> list[WindowTarget
             return True
         w, h = get_client_size(hwnd)
         if w <= 0 or h <= 0:
+            return True
+        if _is_hidden_by_windows(hwnd):
             return True
         results.append(
             WindowTarget(
@@ -808,6 +856,7 @@ class Win32Backend:
         """Bring a window to the foreground for Foreground (SendInput) playback.
 
         mouse: only the mouse will be used, so a pop-up above the active window is ready as it is.
+        Windows switches to the window's desktop if it is on another one; False if that didn't happen.
         """
         if not hwnd or not user32.IsWindow(hwnd):
             return False
@@ -821,7 +870,16 @@ class Win32Backend:
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE: only when minimized, or it un-maximizes the window
         elif not owners and not user32.IsWindowVisible(hwnd):
             user32.ShowWindow(hwnd, 5)  # SW_SHOW: the app was hidden in the tray
-        return bool(user32.SetForegroundWindow(hwnd))
+        elsewhere = is_on_other_desktop(hwnd)
+        ok = bool(user32.SetForegroundWindow(hwnd))
+        end = time.monotonic() + 1.0
+        while elsewhere and time.monotonic() < end:
+            time.sleep(0.05)
+            elsewhere = is_on_other_desktop(hwnd)
+        return ok and not elsewhere
+
+    def is_on_other_desktop(self, hwnd: int) -> bool:
+        return is_on_other_desktop(hwnd)
 
     def send_foreground_mouse_move(self, sx: int, sy: int) -> bool:
         return bool(user32.SetCursorPos(int(sx), int(sy)))
