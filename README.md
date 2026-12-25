@@ -123,8 +123,11 @@ No Python or anything else needs to be installed separately.
 Ghost Macro Recorder has **no analytics or telemetry**. Its only network request is an optional update check:
 about once a day it asks GitHub which version is newest (nothing about you or your macros is sent), and you
 can switch it off in *Settings → App*. It only listens to
-input **while you are recording**, skips password fields and Windows security prompts, and only writes macro files
-when you save them. See [SECURITY.md](SECURITY.md) for details.
+input **while you are recording**, and only writes macro files when you save them.
+
+**Don't type passwords while recording.** Ghost skips standard Windows password boxes, Windows security prompts and
+a few password managers, but it can't recognise password boxes on websites or in many other apps.
+See [SECURITY.md](SECURITY.md) for details.
 
 ## Run from source
 
