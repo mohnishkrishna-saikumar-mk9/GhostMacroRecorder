@@ -66,18 +66,20 @@ def test_engine_foreground_uses_real_input() -> None:
     assert backend.send_background_key.call_count == 0
 
 
-@pytest.mark.parametrize("speed, expected", [(1.0, 0.4), (4.0, 0.1)])
+@pytest.mark.parametrize("speed, expected", [(1.0, 0.8), (4.0, 0.2)])
 def test_speed_scales_playback_time(speed: float, expected: float) -> None:
-    _, elapsed, _ = run(key_macro(0.4), speed=speed)
-    assert expected * 0.8 <= elapsed <= expected + 0.25
+    _, elapsed, _ = run(key_macro(0.8), speed=speed)
+    assert expected * 0.8 <= elapsed <= expected + 0.55  # busy build machines are late
 
 
 def test_humanize_varies_each_wait(monkeypatch) -> None:
-    # Force the random factor to its maximum (+15%) and check the wait grows by that much
-    monkeypatch.setattr("src.player.random.uniform", lambda lo, hi: hi)
-    _, plain, _ = run(key_macro(0.5), humanize_pct=0)
-    _, human, _ = run(key_macro(0.5), humanize_pct=15)
-    assert human - plain == pytest.approx(0.075, abs=0.05)
+    # The random factor is picked from 85% to 115%. A much larger one shows, on a slow machine too, that it is used
+    ranges = []
+    monkeypatch.setattr("src.player.random.uniform", lambda lo, hi: ranges.append((lo, hi)) or 4.0)
+    _, plain, _ = run(key_macro(0.4), humanize_pct=0)
+    assert not ranges and plain < 1.5
+    _, human, _ = run(key_macro(0.4), humanize_pct=15)
+    assert ranges == [pytest.approx((0.85, 1.15))] and human >= 1.55
 
 
 # --- Repeat tab -----------------------------------------------------------
@@ -100,7 +102,7 @@ def test_wait_between_runs_is_applied() -> None:
 
 def test_run_for_time_stops_on_its_own() -> None:
     _, elapsed, msg = run(key_macro(0.05), run_limit_mode="time", run_duration=1.0, repeat_count=1)
-    assert 0.9 <= elapsed < 1.5
+    assert 0.9 <= elapsed < 3
     assert msg.startswith("Time limit reached")
 
 

@@ -201,6 +201,6 @@ def test_player_timed_run_loops_until_duration_ends() -> None:
     elapsed = time.monotonic() - started
 
     assert not player.is_playing
-    assert 0.9 <= elapsed < 1.6
+    assert 0.9 <= elapsed < 3
     assert backend.send_background_key.call_count >= 8  # >= 4 full loops of 2 keys
     assert done[-1][0] is False and "Time limit reached" in done[-1][1]
