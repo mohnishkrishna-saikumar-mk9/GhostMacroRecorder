@@ -68,11 +68,11 @@ def test_foreground_never_clicks_on_the_wrong_desktop(arrives) -> None:
 @pytest.mark.parametrize("elsewhere", [True, False])
 def test_ghost_does_not_pull_you_back_to_its_desktop(monkeypatch, elsewhere) -> None:
     from types import SimpleNamespace
-    from src.gui import window as module
+    from src.gui import native, window as module
 
     calls = []
-    monkeypatch.setattr(module, "is_on_other_desktop", lambda _h: elsewhere)
-    monkeypatch.setattr(module, "user32", SimpleNamespace(ShowWindow=lambda h, how: calls.append(how)))
-    ghost = SimpleNamespace(_hwnd=lambda: 1, show_from_tray=lambda: calls.append("front"))
+    monkeypatch.setattr(native, "is_on_other_desktop", lambda _h: elsewhere)
+    monkeypatch.setattr(native, "user32", SimpleNamespace(ShowWindow=lambda h, how: calls.append(how)))
+    ghost = SimpleNamespace(winId=lambda: 1, show_from_tray=lambda: calls.append("front"))
     module.MainWindow._show_after_run(ghost)
     assert calls == ([4] if elsewhere else ["front"])

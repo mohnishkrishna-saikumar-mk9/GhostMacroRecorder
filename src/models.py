@@ -7,6 +7,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 from typing import Any, Optional
 
 
@@ -14,6 +15,9 @@ ALLOWED_EVENT_TYPES = frozenset(
     {"mouse_down", "mouse_up", "mouse_move", "mouse_scroll", "key_down", "key_up"}
 )
 ALLOWED_BUTTONS = frozenset({"", "left", "right", "middle"})
+IS_MAC = sys.platform == "darwin"
+# What the steps list calls them: a Mac has Option and Command in place of Alt and the Windows key
+MODIFIER_LABEL = {"Alt": "Option", "Win": "Cmd"} if IS_MAC else {}
 # Virtual-key codes of the modifier keys -> the name shown in a combo
 MODIFIER_NAMES = ("Ctrl", "Alt", "Shift", "Win")
 MODIFIER_KIND = {
@@ -276,9 +280,10 @@ class AppSettings:
     run_limit_mode: str = "count"  # "count" (repeat N times) | "time" (loop until duration ends)
     run_duration: float = 60.0  # seconds, used when run_limit_mode == "time"
     loop_delay: float = 0.25
-    hotkey_record: str = "F9"
-    hotkey_play: str = "F10"
-    hotkey_stop: str = "F12"
+    # On a Mac the F-keys change brightness and volume unless Fn is held
+    hotkey_record: str = "CTRL+ALT+R" if IS_MAC else "F9"
+    hotkey_play: str = "CTRL+ALT+P" if IS_MAC else "F10"
+    hotkey_stop: str = "CTRL+ALT+S" if IS_MAC else "F12"
     hotkey_target: str = "CTRL+ALT+T"  # set the target to whichever window you're in
     start_delay: int = 0  # seconds of countdown before playback starts
     humanize_pct: int = 0  # random +/- variation applied to each wait, in percent

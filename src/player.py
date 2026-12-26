@@ -8,18 +8,18 @@ import threading
 import time
 from typing import Callable, Optional
 
-from src.models import MODIFIER_KIND, AppSettings, Macro, MacroEvent, WindowTarget
-from src.win32_backend import (
+from src.backend import (
     MK_LBUTTON,
     MK_MBUTTON,
     MK_RBUTTON,
-    Win32Backend,
+    InputBackend,
     client_to_screen,
     find_popup,
     get_client_size,
     resolve_target_hwnd,
     window_exists,
 )
+from src.models import MODIFIER_KIND, AppSettings, Macro, MacroEvent, WindowTarget
 
 EXTENDED_MODIFIERS = {0xA3, 0xA5, 0x5B, 0x5C}  # right Ctrl, right Alt, both Windows keys
 PRESSES = ("mouse_down", "mouse_scroll", "key_down")
@@ -65,7 +65,7 @@ class MacroPlayer:
 
     def __init__(
         self,
-        backend: Optional[Win32Backend] = None,
+        backend: Optional[InputBackend] = None,
         resolve_hwnd_fn: Callable[[Optional[WindowTarget]], int] = resolve_target_hwnd,
         get_client_size_fn: Callable[[int], tuple[int, int]] = get_client_size,
         client_to_screen_fn: Callable[[int, int, int], tuple[int, int]] = client_to_screen,
@@ -74,7 +74,7 @@ class MacroPlayer:
         window_exists_fn: Optional[Callable[[int], bool]] = None,
         find_popup_fn: Callable[[WindowTarget, int, bool, int], int] = find_popup,
     ) -> None:
-        self.backend = backend or Win32Backend()
+        self.backend = backend or InputBackend()
         self._resolve_hwnd = resolve_hwnd_fn
         self._get_client_size = get_client_size_fn
         self._client_to_screen = client_to_screen_fn

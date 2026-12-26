@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from pynput import keyboard, mouse
 import pytest
 
-from src.models import AppSettings, Macro, MacroEvent, WindowTarget
+from src.models import IS_MAC, AppSettings, Macro, MacroEvent, WindowTarget
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
 from src.steps import group_steps, remove_steps
@@ -59,7 +59,7 @@ def test_sprint_added_to_a_held_key_is_a_combo_but_typing_overlap_is_not() -> No
 
 
 def test_modifier_alone_and_plain_keys() -> None:
-    assert labels([ev(0, "down", ALT), ev(.1, "up", ALT)]) == ["Alt"]
+    assert labels([ev(0, "down", ALT), ev(.1, "up", ALT)]) == ["Option" if IS_MAC else "Alt"]
     assert labels([ev(0, "down", 0x41), ev(.1, "up", 0x41)]) == ["key_down", "key_up"]
 
 

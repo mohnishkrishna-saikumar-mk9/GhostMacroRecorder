@@ -6,12 +6,12 @@ import os
 import sys
 
 from src.app_paths import APP_NAME, set_windows_app_user_model_id
+from src.backend import enable_dpi_awareness
 from src.single_instance import acquire_single_instance, listen_for_show_requests
-from src.win32_backend import enable_dpi_awareness
 
 
 def _install_error_log() -> None:
-    """Windowed builds have no console: write any error to %APPDATA%\\GhostMacroRecorder\\error.log."""
+    """Windowed builds have no console: write any error to error.log in the settings folder."""
     import time
     import traceback
 
@@ -42,21 +42,36 @@ def main() -> None:
     set_windows_app_user_model_id()
     enable_dpi_awareness()  # recording uses physical pixels; Qt works with this too
 
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
 
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-    app = QApplication(sys.argv)
+
+    class GhostApplication(QApplication):
+        """Lets the window ask about unsaved work when macOS wants to quit (Cmd+Q, the Dock, logging out)."""
+
+        window = None
+
+        def event(self, e) -> bool:
+            if sys.platform == "darwin" and e.type() == QEvent.Quit and self.window and self.window.quit_requested():
+                e.ignore()
+                return True
+            return super().event(e)
+
+    app = GhostApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)  # closing to the tray keeps Ghost running
 
+    from src.gui import native
     from src.gui.theme import Theme
     from src.gui.window import MainWindow
 
     Theme.pick_fonts()
-    # "--tray": started by Windows at sign-in -> stay quietly in the tray
+    native.stay_awake()
+    # "--tray": started by the system at sign-in -> stay quietly in the tray
     window = MainWindow(start_hidden="--tray" in sys.argv[1:])
+    app.window = window
     listen_for_show_requests(window.bridge.show_requested.emit)
     window.present()
     code = app.exec()

@@ -7,7 +7,7 @@ from ctypes import wintypes
 import os
 import re
 import time
-from typing import Optional
+from typing import Callable, Optional
 import uuid
 
 from src.models import WindowTarget
@@ -700,6 +700,29 @@ def find_keyboard_target_hwnd(
     if found:
         return found[0][0]
     return int(top_hwnd)
+
+
+def is_key_down(vk: int) -> bool:
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+class InputListener:
+    """Watches clicks, scrolling and keys in every app while recording."""
+
+    def __init__(self, on_move: Callable, on_click: Callable, on_scroll: Callable,
+                 on_press: Callable, on_release: Callable) -> None:
+        from pynput import keyboard, mouse
+
+        self._listeners = (mouse.Listener(on_move=on_move, on_click=on_click, on_scroll=on_scroll),
+                           keyboard.Listener(on_press=on_press, on_release=on_release))
+
+    def start(self) -> None:
+        for listener in self._listeners:
+            listener.start()
+
+    def stop(self) -> None:
+        for listener in self._listeners:
+            listener.stop()
 
 
 class Win32Backend:

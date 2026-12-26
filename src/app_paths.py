@@ -28,6 +28,9 @@ def get_user_data_dir() -> Path:
     if appdata:
         base = Path(appdata) / APP_SLUG
         legacy = Path(appdata) / LEGACY_SLUG
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / APP_SLUG
+        legacy = base.with_name(LEGACY_SLUG)
     else:
         base = Path.home() / f".{APP_SLUG.lower()}"
         legacy = Path.home() / f".{LEGACY_SLUG.lower()}"
