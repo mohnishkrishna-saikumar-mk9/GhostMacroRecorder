@@ -79,7 +79,31 @@ stealing keyboard focus. Start a macro, then switch to another app and carry on 
 2. Run the installer and follow the steps.
 3. Launch **Ghost Macro Recorder** from the Start Menu (or the desktop shortcut, if you ticked it).
 
-### Where things are installed
+### On a Mac
+
+Needs **macOS 12 or newer**. Take the `.dmg` for your Mac from the [Releases](../../releases) page:
+`GhostMacroRecorder-Mac-AppleSilicon.dmg` (M1 and later) or `GhostMacroRecorder-Mac-Intel.dmg`.
+
+1. Open the `.dmg` and drag **Ghost Macro Recorder** onto **Applications**.
+2. The app isn't notarized by Apple, so macOS blocks it the first time. Try to open it once, then go to
+   *System Settings → Privacy & Security* and click **Open Anyway**.
+3. macOS asks for two permissions the first time you record and play: **Input Monitoring** (to see your clicks and
+   keys while recording) and **Accessibility** (to click and type for you). Switch Ghost on in both, then quit and
+   reopen it. After an update macOS may ask again.
+
+What is different from Windows:
+
+- **Background mode depends on the app.** macOS has no official way to click in a window that isn't in front, and many
+  apps ignore it. Keys work more often than clicks. If nothing happens, use **Foreground**.
+- The hotkeys are `Ctrl+Option+R` (record), `Ctrl+Option+P` (play) and `Ctrl+Option+S` (stop), because F-keys control
+  brightness and volume on a Mac. You can change them in *Settings → Keys*.
+- Positions are measured from the window's corner including its title bar, so a macro recorded on Windows won't click
+  in exactly the same places on a Mac. `Ctrl+C` also stays `Ctrl+C`; it doesn't become `Cmd+C`.
+- Keys are recorded by their place on a US keyboard. On other layouts the steps list can show a different letter.
+
+Settings and macros are in `~/Library/Application Support/GhostMacroRecorder/`.
+
+### Where things are installed on Windows
 
 Everything lives on your **C: drive** in the standard Windows locations:
 
@@ -131,7 +155,7 @@ See [SECURITY.md](SECURITY.md) for details.
 
 ## Run from source
 
-Requires **Windows 10/11** and **Python 3.10+**.
+Requires **Python 3.10+** and **Windows 10/11** or **macOS 12+**.
 
 ```powershell
 git clone <this-repo-url>
@@ -140,6 +164,16 @@ cd <repo-folder>
 ```
 
 `install_and_run.bat` creates a `.venv`, installs the dependencies and starts the app. After that, `launch.bat` starts it directly.
+
+On a Mac:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+The two permissions then go to the app you started it from, such as Terminal.
 
 ## Build the installer yourself
 
@@ -154,6 +188,8 @@ winget install JRSoftware.InnoSetup   # one-time
 Pushing a tag such as `v1.0.0` to GitHub runs the same build in GitHub Actions and attaches the installer to a
 new GitHub Release automatically.
 
+On a Mac, `./build_mac.sh` makes the app and its `.dmg` in `dist/`.
+
 ## Project layout
 
 ```
@@ -162,7 +198,9 @@ src/ui.py                interface (tape deck, steps list, settings)
 src/recorder.py          input capture
 src/steps.py             shows key combos (Ctrl + C) as one step
 src/player.py            playback engine (repeat / timed runs)
+src/backend.py           picks the Windows or Mac code below
 src/win32_backend.py     Win32 background & foreground input
+src/mac_backend.py       the same for macOS
 src/hotkeys.py           global hotkeys
 src/tray.py              system tray icon
 src/icons.py             crisp per-DPI window & tray icons

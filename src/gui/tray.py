@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Callable
 
 from PySide6.QtGui import QAction, QIcon
@@ -28,9 +29,10 @@ class QtTray:
         menu.addAction(quit_act)
         self.menu = menu
         self.tray.setContextMenu(menu)
-        self.tray.activated.connect(
-            lambda reason: on_show() if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None
-        )
+        if sys.platform != "darwin":  # on a Mac a click opens the menu, and nothing else
+            self.tray.activated.connect(
+                lambda reason: on_show() if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None
+            )
 
     def _icon(self, state: str) -> QIcon:
         if state not in self._icons:

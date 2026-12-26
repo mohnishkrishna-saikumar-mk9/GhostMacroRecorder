@@ -1,7 +1,7 @@
-"""Global hotkey manager using the official Win32 RegisterHotKey API.
+"""Hotkey names, and the global hotkey manager.
 
-Unlike low-level keyboard hooks (WH_KEYBOARD_LL), RegisterHotKey does not
-intercept or inspect general keystrokes when the app is idle.
+Windows: the official RegisterHotKey API. macOS: RegisterEventHotKey (mac_hotkeys.py). Unlike keyboard
+hooks, neither intercepts or inspects general keystrokes when the app is idle.
 """
 
 from __future__ import annotations
@@ -11,28 +11,29 @@ from ctypes import wintypes
 import threading
 from typing import Callable, Optional
 
-from src.win32_backend import (
-    MOD_NOREPEAT,
-    PM_NOREMOVE,
-    WM_APP,
-    WM_HOTKEY,
-    WM_QUIT,
-    kernel32,
-    user32,
-)
+from src.backend import IS_MAC, is_key_down
 
-WM_REBIND_HOTKEYS = WM_APP + 1
+if IS_MAC:
+    from src import mac_hotkeys
+else:
+    from src.win32_backend import MOD_NOREPEAT, PM_NOREMOVE, WM_APP, WM_HOTKEY, WM_QUIT, kernel32, user32
+
+    WM_REBIND_HOTKEYS = WM_APP + 1
 HOTKEY_ID_RECORD = 1
 HOTKEY_ID_PLAY = 2
 HOTKEY_ID_STOP = 3
 HOTKEY_ID_TARGET = 4
 
-MOD_ALT = 0x0001
-MOD_CONTROL = 0x0002
-MOD_SHIFT = 0x0004
+# The numbers each system uses for modifiers
+MOD_ALT, MOD_CONTROL, MOD_SHIFT = (0x0800, 0x1000, 0x0200) if IS_MAC else (0x0001, 0x0002, 0x0004)
 MODIFIER_FLAGS = {"CTRL": MOD_CONTROL, "ALT": MOD_ALT, "SHIFT": MOD_SHIFT}
 MODIFIER_ORDER = ("CTRL", "ALT", "SHIFT")
-MODIFIER_VKS = {"CTRL": 0x11, "ALT": 0x12, "SHIFT": 0x10}
+MODIFIER_VKS = {"CTRL": (0xA2, 0xA3), "ALT": (0xA4, 0xA5), "SHIFT": (0xA0, 0xA1)}
+KIND_TO_HOTKEY = {"Ctrl": "CTRL", "Alt": "ALT", "Shift": "SHIFT", "Win": "CMD"}
+if IS_MAC:  # Windows keeps its own key for itself; on a Mac, Command works in hotkeys
+    MODIFIER_FLAGS["CMD"] = 0x0100
+    MODIFIER_ORDER += ("CMD",)
+    MODIFIER_VKS["CMD"] = (0x5B, 0x5C)
 
 SPECIAL_VK_MAP: dict[str, int] = {
     "ESC": 0x1B,
@@ -51,7 +52,8 @@ SPECIAL_VK_MAP: dict[str, int] = {
 
 DISPLAY_NAMES = {"CTRL": "Ctrl", "ALT": "Alt", "SHIFT": "Shift", "PAGEUP": "PgUp", "PAGEDOWN": "PgDn",
                  "SCROLLLOCK": "ScrLk", "DELETE": "Del", "INSERT": "Ins", "ESCAPE": "Esc", "ESC": "Esc",
-                 "PAUSE": "Pause", "HOME": "Home", "END": "End", "SPACE": "Space"}
+                 "PAUSE": "Pause", "HOME": "Home", "END": "End", "SPACE": "Space", "CMD": "Cmd"}
+MAC_SYMBOLS = {"CTRL": "⌃", "ALT": "⌥", "SHIFT": "⇧", "CMD": "⌘"}  # as Mac menus show them: ⌃⌥R
 
 
 def split_hotkey(name: str) -> tuple[list[str], str]:
@@ -73,6 +75,8 @@ def display_hotkey(name: str) -> str:
     mods, key = split_hotkey(name)
     if not key:
         return "—"
+    if IS_MAC:
+        return "".join(MAC_SYMBOLS[m] for m in mods) + DISPLAY_NAMES.get(key, key)
     return " + ".join(DISPLAY_NAMES.get(p, p) for p in mods + [key])
 
 
@@ -94,13 +98,13 @@ def hotkey_modifiers(name: str) -> int:
 
 
 def held_modifier_combo(base_key: str) -> str:
-    """Combine a base key with whichever Ctrl/Alt/Shift keys are physically held now."""
-    held = [m for m in MODIFIER_ORDER if user32.GetAsyncKeyState(MODIFIER_VKS[m]) & 0x8000]
+    """Combine a base key with whichever modifier keys are physically held now."""
+    held = [m for m in MODIFIER_ORDER if any(map(is_key_down, MODIFIER_VKS[m]))]
     return canonical_hotkey("+".join(held + [base_key]))
 
 
 class GlobalHotkeyManager:
-    """Listens for configured hotkeys via Win32 RegisterHotKey / WM_HOTKEY."""
+    """Listens for the configured hotkeys. This is the Windows one; the Mac's differs in a few methods."""
 
     def __init__(
         self,
@@ -188,7 +192,7 @@ class GlobalHotkeyManager:
             ok = False
             if vk and (vk, mods) not in seen:
                 seen.add((vk, mods))
-                ok = bool(user32.RegisterHotKey(None, hk_id, MOD_NOREPEAT | mods, vk))
+                ok = self._register(hk_id, vk, mods)
             results[action] = ok
         # Find replacements for taken keys here, on the same thread that registers keys,
         # so the probe can never collide with a registration in progress.
@@ -210,9 +214,22 @@ class GlobalHotkeyManager:
             except Exception:
                 pass
 
+    def _register(self, hk_id: int, vk: int, mods: int) -> bool:
+        return bool(user32.RegisterHotKey(None, hk_id, MOD_NOREPEAT | mods, vk))
+
     def _unregister_all(self) -> None:
         for hk_id in (HOTKEY_ID_RECORD, HOTKEY_ID_PLAY, HOTKEY_ID_STOP, HOTKEY_ID_TARGET):
             user32.UnregisterHotKey(None, hk_id)
+
+    def _pressed(self, hk_id: int) -> None:
+        if hk_id == HOTKEY_ID_RECORD:
+            self.on_toggle_record()
+        elif hk_id == HOTKEY_ID_PLAY:
+            self.on_toggle_play()
+        elif hk_id == HOTKEY_ID_STOP:
+            self.on_stop_all()
+        elif hk_id == HOTKEY_ID_TARGET and self.on_set_target:
+            self.on_set_target()
 
     def _run_message_loop(self) -> None:
         msg = wintypes.MSG()
@@ -228,19 +245,46 @@ class GlobalHotkeyManager:
                 if msg.message == WM_REBIND_HOTKEYS:
                     self._register_all()
                 elif msg.message == WM_HOTKEY:
-                    hk_id = int(msg.wParam)
-                    if hk_id == HOTKEY_ID_RECORD:
-                        self.on_toggle_record()
-                    elif hk_id == HOTKEY_ID_PLAY:
-                        self.on_toggle_play()
-                    elif hk_id == HOTKEY_ID_STOP:
-                        self.on_stop_all()
-                    elif hk_id == HOTKEY_ID_TARGET and self.on_set_target:
-                        self.on_set_target()
+                    self._pressed(int(msg.wParam))
         finally:
             self._unregister_all()
             with self._lock:
                 self._thread_id = 0
+
+
+class _MacHotkeyManager(GlobalHotkeyManager):
+    """The same on a Mac, where hotkeys belong to the main thread and need no thread of their own."""
+
+    _running = False
+
+    def set_hotkeys(self, record_key: str, play_key: str, stop_key: str, target_key: str = "") -> None:
+        super().set_hotkeys(record_key, play_key, stop_key, target_key)
+        if self._running:
+            self._register_all()
+
+    def set_suspended(self, suspended: bool) -> None:
+        super().set_suspended(suspended)
+        if self._running:
+            self._register_all()
+
+    def start(self) -> None:
+        self._running = True
+        self._register_all()
+
+    def stop(self) -> None:
+        self._running = False
+        self._unregister_all()
+
+    def _register(self, hk_id: int, vk: int, mods: int) -> bool:
+        return mac_hotkeys.register(hk_id, vk, mods, lambda: self._pressed(hk_id))
+
+    def _unregister_all(self) -> None:
+        for hk_id in (HOTKEY_ID_RECORD, HOTKEY_ID_PLAY, HOTKEY_ID_STOP, HOTKEY_ID_TARGET):
+            mac_hotkeys.unregister(hk_id)
+
+
+if IS_MAC:
+    GlobalHotkeyManager = _MacHotkeyManager  # type: ignore[misc]
 
 
 def is_hotkey_free(name: str) -> bool:
@@ -249,6 +293,10 @@ def is_hotkey_free(name: str) -> bool:
     if not vk:
         return False
     probe_id = 0xBF00
+    if IS_MAC:  # macOS only refuses keys that Ghost itself has; it doesn't tell about other apps
+        free = mac_hotkeys.register(probe_id, vk, mods, lambda: None)
+        mac_hotkeys.unregister(probe_id)
+        return free
     if user32.RegisterHotKey(None, probe_id, MOD_NOREPEAT | mods, vk):
         user32.UnregisterHotKey(None, probe_id)
         return True

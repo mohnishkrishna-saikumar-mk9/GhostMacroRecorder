@@ -9,6 +9,7 @@ from src.hotkeys import (
     hotkey_modifiers,
     hotkey_name_to_vk,
 )
+from src.models import IS_MAC
 
 
 def test_canonical_orders_modifiers_and_uppercases() -> None:
@@ -29,7 +30,7 @@ def test_vk_and_modifiers_for_combos() -> None:
 
 
 def test_display_names_are_friendly() -> None:
-    assert display_hotkey("CTRL+SHIFT+R") == "Ctrl + Shift + R"
-    assert display_hotkey("ALT+PAGEUP") == "Alt + PgUp"
+    assert display_hotkey("CTRL+SHIFT+R") == ("⌃⇧R" if IS_MAC else "Ctrl + Shift + R")
+    assert display_hotkey("ALT+PAGEUP") == ("⌥PgUp" if IS_MAC else "Alt + PgUp")
     assert display_hotkey("F10") == "F10"
     assert display_hotkey("") == "—"

@@ -11,6 +11,7 @@ import ctypes
 from ctypes import wintypes
 import os
 from pathlib import Path
+import sys
 import tempfile
 from typing import Optional
 
@@ -18,7 +19,7 @@ from PIL import Image, ImageDraw
 
 from src.app_paths import get_resource_path
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
+user32 = ctypes.WinDLL("user32", use_last_error=True) if sys.platform == "win32" else None
 
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x10
@@ -27,17 +28,18 @@ ICON_SMALL, ICON_BIG = 0, 1
 SM_CXICON, SM_CXSMICON = 11, 49
 GCLP_HICON, GCLP_HICONSM = -14, -34
 
-user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int,
-                              wintypes.UINT]
-user32.LoadImageW.restype = wintypes.HANDLE
-user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.SendMessageW.restype = ctypes.c_ssize_t
-user32.DestroyIcon.argtypes = [wintypes.HANDLE]
-try:
-    user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-    user32.SetClassLongPtrW.restype = ctypes.c_size_t
-except AttributeError:  # 32-bit Python
-    pass
+if user32:
+    user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int,
+                                  wintypes.UINT]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.DestroyIcon.argtypes = [wintypes.HANDLE]
+    try:
+        user32.SetClassLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        user32.SetClassLongPtrW.restype = ctypes.c_size_t
+    except AttributeError:  # 32-bit Python
+        pass
 
 ICO_PATH: Path = get_resource_path("assets/app.ico")
 _handles: dict[tuple[str, int], int] = {}  # keep HICONs alive for the app's lifetime
@@ -75,7 +77,7 @@ def load_icon(size: int, path: Optional[Path] = None) -> int:
 
 def apply_window_icons(hwnd: int) -> None:
     """Give a top-level window crisp small (title bar) and big (taskbar/Alt+Tab) icons."""
-    if not hwnd or not ICO_PATH.exists():
+    if user32 is None or not hwnd or not ICO_PATH.exists():
         return
     dpi = _dpi_for(hwnd)
     small = load_icon(_metric(SM_CXSMICON, dpi))
