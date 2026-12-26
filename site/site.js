@@ -4,16 +4,11 @@ const ASSET = 'GhostMacroRecorder-Setup.exe';
 
 /* ---------------------------------------------------------------- Mac visitors
    The pages are written for Windows; data-mac holds what a Mac shows instead. A browser can't tell
-   Apple silicon from Intel, so the download buttons lead to the choice on the Releases page. */
+   Apple silicon from Intel, so the Releases page offers both, Mac first for Mac visitors. */
 const onMac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2; // iPads also say "Mac"
 if (onMac) {
   document.querySelectorAll('[data-mac]').forEach((el) => { el.textContent = el.dataset.mac; });
   document.querySelectorAll('[data-mac-href]').forEach((el) => { el.href = el.dataset.macHref; });
-  document.querySelectorAll('[data-download]').forEach((el) => {
-    el.href = 'releases.html#download';
-    const logo = el.querySelector('svg'); // the Windows logo
-    if (logo) logo.outerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>';
-  });
   document.querySelector('[data-os-card="windows"]')?.before(document.querySelector('[data-os-card="mac"]'));
 }
 
@@ -24,6 +19,12 @@ if (toggle && menu) {
   toggle.addEventListener('click', () => {
     const open = menu.classList.toggle('open');
     toggle.setAttribute('aria-expanded', String(open));
+  });
+  // a link to a place on the same page doesn't reload it, so close the menu here
+  menu.addEventListener('click', (e) => {
+    if (!e.target.closest('a')) return;
+    menu.classList.remove('open');
+    toggle.setAttribute('aria-expanded', 'false');
   });
 }
 

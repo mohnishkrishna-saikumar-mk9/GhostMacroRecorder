@@ -111,6 +111,7 @@ kbd {
   .menu .btn { display: inline-flex; margin-top: 10px; }
 }
 .menu .btn { display: none; }
+.menu .btn.btn--primary, .menu .btn.btn--primary:hover { color: var(--amber-ink); }
 @media (max-width: 860px) { .menu .btn { display: inline-flex; } }
 
 /* ---------------------------------------------------------------- page sections */
