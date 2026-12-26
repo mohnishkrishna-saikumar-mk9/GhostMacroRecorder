@@ -389,3 +389,14 @@ body::before {
 .site-header { background: rgba(18, 20, 26, .96); }
 
 .faq summary mark { background: rgba(255, 176, 32, .22); color: var(--amber-2); border-radius: 5px; padding: 0 3px; margin: 0 -3px; }
+
+/* ---------------------------------------------------------------- Windows and Mac downloads */
+.downloads .card { display: flex; flex-direction: column; gap: 12px; }
+.downloads .card h3 { margin: 0; font-size: 26px; }
+.downloads .btn-note { margin-top: 4px; font-size: 14px; color: var(--muted); }
+.btn-size { font-weight: 400; opacity: .75; }
+.btn-size:empty { display: none; }
+.table-note { margin: 18px 0 0; color: var(--muted); font-size: 16px; }
+.steps-list { margin: 0; padding-left: 20px; color: var(--ink-2); font-size: 16px; }
+.steps-list li + li { margin-top: 8px; }
+.card .ticks + p { margin-top: 14px; }

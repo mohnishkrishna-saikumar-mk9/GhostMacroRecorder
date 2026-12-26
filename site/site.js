@@ -2,6 +2,21 @@
 const REPO = 'mohnishkrishna-saikumar-mk9/GhostMacroRecorder';
 const ASSET = 'GhostMacroRecorder-Setup.exe';
 
+/* ---------------------------------------------------------------- Mac visitors
+   The pages are written for Windows; data-mac holds what a Mac shows instead. A browser can't tell
+   Apple silicon from Intel, so the download buttons lead to the choice on the Releases page. */
+const onMac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2; // iPads also say "Mac"
+if (onMac) {
+  document.querySelectorAll('[data-mac]').forEach((el) => { el.textContent = el.dataset.mac; });
+  document.querySelectorAll('[data-mac-href]').forEach((el) => { el.href = el.dataset.macHref; });
+  document.querySelectorAll('[data-download]').forEach((el) => {
+    el.href = 'releases.html#download';
+    const logo = el.querySelector('svg'); // the Windows logo
+    if (logo) logo.outerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>';
+  });
+  document.querySelector('[data-os-card="windows"]')?.before(document.querySelector('[data-os-card="mac"]'));
+}
+
 /* ---------------------------------------------------------------- phone menu */
 const toggle = document.querySelector('.menu-toggle');
 const menu = document.getElementById('menu');
@@ -56,6 +71,12 @@ async function releases() {
     else el.textContent = v;
   });
 
+  document.querySelectorAll('[data-asset]').forEach((el) => {
+    const file = latest.assets.find((a) => a.name === el.dataset.asset);
+    if (file) el.querySelector('.btn-size').textContent = fmtMB(file.size);
+    else el.href = latest.html_url; // this release doesn't have it (yet): show what there is
+  });
+
   const ol = document.querySelector('[data-rel-list]');
   if (!ol) return;
   const known = new Map([...ol.querySelectorAll('li[data-tag]')].map((li) => [li.dataset.tag, li.querySelector('ul')?.outerHTML]));
@@ -80,6 +101,12 @@ async function releases() {
       textContent: a ? `Download ${r.tag_name} (${fmtMB(a.size)})` : `See ${r.tag_name} on GitHub`,
     });
     li.append(link);
+    r.assets.filter((x) => x.name.endsWith('.dmg')).forEach((x) => {
+      const kind = x.name.includes('Intel') ? 'Mac, Intel' : 'Mac, Apple silicon';
+      li.append(' · ', Object.assign(document.createElement('a'), {
+        className: 'link', href: x.browser_download_url, textContent: `${kind} (${fmtMB(x.size)})`,
+      }));
+    });
     return li;
   }));
 }

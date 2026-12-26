@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Help: Ghost Macro Recorder for Windows</title>
+<title>Help: Ghost Macro Recorder for Windows and Mac</title>
 <meta name="description" content="Answers about installing Ghost Macro Recorder, Smart App Control, games, admin apps, hotkeys and privacy, plus a box to ask your own question.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Help: Ghost Macro Recorder for Windows">
+<meta property="og:title" content="Help: Ghost Macro Recorder for Windows and Mac">
 <meta property="og:description" content="Answers about installing Ghost Macro Recorder, Smart App Control, games, admin apps, hotkeys and privacy, plus a box to ask your own question.">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -29,9 +29,9 @@
       <a href="features.html">Features</a>
       <a href="releases.html">Releases</a>
       <a href="help.html" aria-current="page">Help</a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/releases/latest/download/GhostMacroRecorder-Setup.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.3 10.4 4.3v7.1H3zM11.3 4.2 21 2.8v8.6h-9.7zM3 12.4h7.4v7.2L3 18.6zM11.3 12.4H21V21l-9.7-1.4z"/></svg>Download</a>
+      <a class="btn btn--primary btn--sm" data-download href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/releases/latest/download/GhostMacroRecorder-Setup.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.3 10.4 4.3v7.1H3zM11.3 4.2 21 2.8v8.6h-9.7zM3 12.4h7.4v7.2L3 18.6zM11.3 12.4H21V21l-9.7-1.4z"/></svg>Download</a>
     </nav>
-    <a class="btn btn--primary btn--sm" href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/releases/latest/download/GhostMacroRecorder-Setup.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.3 10.4 4.3v7.1H3zM11.3 4.2 21 2.8v8.6h-9.7zM3 12.4h7.4v7.2L3 18.6zM11.3 12.4H21V21l-9.7-1.4z"/></svg>Download</a>
+    <a class="btn btn--primary btn--sm" data-download href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/releases/latest/download/GhostMacroRecorder-Setup.exe"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.3 10.4 4.3v7.1H3zM11.3 4.2 21 2.8v8.6h-9.7zM3 12.4h7.4v7.2L3 18.6zM11.3 12.4H21V21l-9.7-1.4z"/></svg>Download</a>
     <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="menu" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/></svg></button>
   </div>
 </header>
@@ -57,7 +57,7 @@
         <input id="q-title" name="title" type="text" required minlength="5" maxlength="150" aria-describedby="q-title-err" placeholder="Short summary, e.g. Hotkeys stop working in games">
         <p class="err" id="q-title-err" hidden>Write a title of at least 5 characters.</p></div>
       <div class="field"><label for="q-text">Details</label>
-        <textarea id="q-text" name="question" required minlength="5" maxlength="2000" aria-describedby="q-text-err" placeholder="What you tried, what happened, your Windows version..."></textarea>
+        <textarea id="q-text" name="question" required minlength="5" maxlength="2000" aria-describedby="q-text-err" placeholder="What you tried, what happened, your Windows or macOS version..."></textarea>
         <p class="err" id="q-text-err" hidden>Describe your question, at least 5 characters.</p></div>
       <div class="field"><label for="q-email">Email for a reply (optional)</label>
         <input id="q-email" name="email" type="email" autocomplete="email" maxlength="200" aria-describedby="q-email-err">
@@ -87,15 +87,17 @@
     <div class="faq">
       <details><summary>Is Ghost Macro Recorder free?</summary><div class="answer"><p>Yes. It is free and open source under the MIT licence. There is no account, no advert and no paid version.</p></div></details>
       <details><summary>Why does Windows block the installer?</summary><div class="answer"><p>New apps that are not code-signed yet are stopped by Smart App Control, and SmartScreen may warn about them. See <a class="link" href="#smart-app-control">Windows blocked the installer</a> at the end of this page.</p></div></details>
+      <details><summary>Does it work on a Mac?</summary><div class="answer"><p>Yes, on macOS 12 and newer, with Apple silicon or Intel. A few things work differently there: see <a class="link" href="#mac">Ghost on a Mac</a> at the end of this page.</p></div></details>
+      <details><summary>Why does macOS say the app can't be opened?</summary><div class="answer"><p>Ghost isn't notarized by Apple. Try to open it once, then go to System Settings, Privacy &amp; Security and click <strong>Open Anyway</strong>.</p></div></details>
       <details><summary>Does it work in games?</summary><div class="answer"><p>Many games ignore background input. Switch Settings, Play to Foreground, which moves the real mouse and keys, and keep the game window in front.</p></div></details>
-      <details><summary>Can it control apps run as administrator?</summary><div class="answer"><p>Only when Ghost also runs as administrator. Windows blocks input from normal apps to apps that run with admin rights.</p></div></details>
-      <details><summary>Why doesn't a hotkey work?</summary><div class="answer"><p>Another program owns that key. Settings, Keys marks it as taken; click the warning to switch to a free key, or click the box and press a different key.</p></div></details>
+      <details><summary>Can it control apps run as administrator?</summary><div class="answer"><p>Only when Ghost also runs as administrator. Windows blocks input from normal apps to apps that run with admin rights. A Mac has no such mode.</p></div></details>
+      <details><summary>Why doesn't a hotkey work?</summary><div class="answer"><p>Another program owns that key. Settings, Keys marks it as taken; click the warning to switch to a free key, or click the box and press a different key. macOS doesn't report keys that other apps use, so on a Mac simply try another one.</p></div></details>
       <details><summary>Does it send my data anywhere?</summary><div class="answer"><p>No. Ghost has no telemetry. Its only network request is an optional daily update check to GitHub, which sends nothing about you (switch it off in Settings → App). It only listens to input while you record.</p></div></details>
-      <details><summary>Can it record my passwords?</summary><div class="answer"><p>Yes, it can, so don't type passwords while recording. Ghost skips standard Windows password boxes, Windows security prompts and a few password managers, but it can't recognise password boxes on websites or in many other apps. Saved macros are plain files, so if you recorded a password by accident, delete those steps before you save or share the macro.</p></div></details>
-      <details><summary>Where are my macros saved?</summary><div class="answer"><p>As .json files in <code>%APPDATA%\GhostMacroRecorder\macros</code>. Settings, App, Open macros folder takes you there.</p></div></details>
-      <details><summary>How do I update to a new version?</summary><div class="answer"><p>Ghost tells you itself: a bar appears at the bottom of the app (and a tray message) when a new version is out. Click <strong>Update now</strong> and it downloads, installs and reopens. You can also use Settings → App → Check for updates, or download the newest installer from the <a class="link" href="releases.html">Releases</a> page. Settings and macros stay.</p></div></details>
-      <details><summary>How do I uninstall it?</summary><div class="answer"><p>Windows Settings, Apps, Installed apps, Ghost Macro Recorder, Uninstall. Your saved macros stay in AppData in case you reinstall.</p></div></details>
-      <details><summary>Can I run it from source instead?</summary><div class="answer"><p>Yes. Install Python 3.10 or newer, download the code from GitHub and double-click <code>install_and_run.bat</code>.</p></div></details>
+      <details><summary>Can it record my passwords?</summary><div class="answer"><p>Yes, it can, so don't type passwords while recording. On a Mac, macOS hides what you type in most password boxes. On Windows, Ghost skips standard Windows password boxes, Windows security prompts and a few password managers, but it can't recognise password boxes on websites or in many other apps. Saved macros are plain files, so if you recorded a password by accident, delete those steps before you save or share the macro.</p></div></details>
+      <details><summary>Where are my macros saved?</summary><div class="answer"><p>As .json files in <code>%APPDATA%\GhostMacroRecorder\macros</code> on Windows and <code>~/Library/Application Support/GhostMacroRecorder/macros</code> on a Mac. Settings, App, Open macros folder takes you there.</p></div></details>
+      <details><summary>How do I update to a new version?</summary><div class="answer"><p>Ghost tells you itself: a bar appears at the bottom of the app (and a notification) when a new version is out. Click <strong>Update now</strong> and it downloads, installs and reopens. On a Mac, the new version opens in a window: drag it onto Applications and choose Replace. You can also use Settings → App → Check for updates, or download the newest installer from the <a class="link" href="releases.html">Releases</a> page. Settings and macros stay.</p></div></details>
+      <details><summary>How do I uninstall it?</summary><div class="answer"><p>Windows Settings, Apps, Installed apps, Ghost Macro Recorder, Uninstall. On a Mac, drag the app from Applications to the Bin. Your saved macros stay in case you reinstall.</p></div></details>
+      <details><summary>Can I run it from source instead?</summary><div class="answer"><p>Yes. Install Python 3.10 or newer, download the code from GitHub and double-click <code>install_and_run.bat</code>. The steps for a Mac are in the README on GitHub.</p></div></details>
     </div>
   </div>
 </section>
@@ -115,18 +117,43 @@ install_and_run.bat</pre>
     </div>
   </div>
 </section>
+
+<section class="section--tight" id="mac">
+  <div class="wrap">
+    <div class="section-head"><h2>Ghost on a Mac</h2><p>Setting it up, and what is different from Windows.</p></div>
+    <div class="grid grid--2">
+      <article class="card"><h3>Install it</h3>
+        <ol class="steps-list">
+          <li>Open the <code>.dmg</code> and drag Ghost onto Applications.</li>
+          <li>Open it once. macOS blocks it, because it isn't notarized by Apple.</li>
+          <li>Go to System Settings, Privacy &amp; Security and click <strong>Open Anyway</strong>.</li>
+        </ol></article>
+      <article class="card"><h3>Allow two permissions</h3>
+        <ul class="ticks"><li><strong>Input Monitoring</strong>: to see your clicks and keys while you record</li><li><strong>Accessibility</strong>: to click and type for you when you play</li></ul>
+        <p>Ghost asks the first time you need each one. Switch it on, then quit Ghost and open it again. macOS may ask again after an update.</p></article>
+      <article class="card"><h3>Background play depends on the app</h3>
+        <p>macOS has no official way to click in a window that isn't in front, and many apps ignore it. Keys work more often than clicks. If nothing happens, switch Settings, Play to Foreground.</p></article>
+      <article class="card"><h3>Different hotkeys</h3>
+        <p><kbd>⌃⌥R</kbd> records, <kbd>⌃⌥P</kbd> plays and <kbd>⌃⌥S</kbd> stops (Control, Option and the letter). You can change them in Settings, Keys.</p></article>
+      <article class="card"><h3>Macros from Windows</h3>
+        <p>They open on a Mac, but clicks can land slightly off, and <kbd>Ctrl</kbd> <kbd>C</kbd> doesn't become <kbd>⌘</kbd> <kbd>C</kbd>. It is safer to record them again.</p></article>
+      <article class="card"><h3>Other keyboard layouts</h3>
+        <p>Keys are recorded by their place on a US keyboard, so on other layouts the step list can show a different letter.</p></article>
+    </div>
+  </div>
+</section>
 </main>
 <footer class="site-footer">
   <div class="wrap">
     <div class="footer-grid">
       <div class="footer-about">
         <a class="brand" href="index.html"><img src="img/logo.png" alt="" width="34" height="34">Ghost Macro Recorder</a>
-        <p>Record once. Run in the background. A free Windows app that replays your clicks and keys inside one app while you keep working.</p>
+        <p>Record once. Run in the background. A free app for Windows and Mac that replays your clicks and keys inside one app while you keep working.</p>
       </div>
       <div><h3>Product</h3><ul>
         <li><a href="features.html">Features</a></li>
         <li><a href="releases.html">Release notes</a></li>
-        <li><a href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/releases/latest/download/GhostMacroRecorder-Setup.exe">Download</a></li></ul></div>
+        <li><a href="releases.html#download">Download</a></li></ul></div>
       <div><h3>Help</h3><ul>
         <li><a href="help.html">Questions</a></li>
         <li><a href="help.html#ask">Ask a question</a></li>
@@ -138,7 +165,7 @@ install_and_run.bat</pre>
     </div>
     <div class="footer-legal">
       <span>&copy; <span data-year>2026</span> Ghost Macro Recorder. Open source under the <a href="https://github.com/mohnishkrishna-saikumar-mk9/GhostMacroRecorder/blob/main/LICENSE">MIT licence</a>.</span>
-      <span>Windows is a trademark of Microsoft.</span>
+      <span>Windows is a trademark of Microsoft. Mac and macOS are trademarks of Apple.</span>
     </div>
   </div>
 </footer>
