@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
 # (light, dark) pairs. Light is warm "studio paper", dark is graphite hardware with amber/LED accents.
@@ -63,6 +65,10 @@ class Theme:
 
     @classmethod
     def pick_fonts(cls) -> None:
+        if sys.platform == "darwin":
+            cls.sans = cls.display = QFontDatabase.systemFont(QFontDatabase.GeneralFont).family()
+            cls.mono = "Menlo"
+            return
         families = set(QFontDatabase.families())
         cls.sans = "Segoe UI Variable Text" if "Segoe UI Variable Text" in families else "Segoe UI"
         cls.display = "Segoe UI Variable Display" if "Segoe UI Variable Display" in families else cls.sans

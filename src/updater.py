@@ -11,8 +11,10 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
+import sys
 import tempfile
 from typing import Callable, Optional
 import urllib.request
@@ -20,7 +22,11 @@ import urllib.request
 from src.app_paths import APP_SLUG, APP_VERSION
 
 REPO = "mohnishkrishna-saikumar-mk9/GhostMacroRecorder"
-ASSET = "GhostMacroRecorder-Setup.exe"
+IS_MAC = sys.platform == "darwin"
+if IS_MAC:  # one disk image for each kind of Mac
+    ASSET = f"GhostMacroRecorder-Mac-{'AppleSilicon' if platform.machine() == 'arm64' else 'Intel'}.dmg"
+else:
+    ASSET = "GhostMacroRecorder-Setup.exe"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
 USER_AGENT = f"{APP_SLUG}-updater/{APP_VERSION}"
@@ -110,7 +116,13 @@ def download(info: UpdateInfo, on_progress: Callable[[float], None], should_stop
 
 
 def run_installer(path: Path) -> None:
-    """Start the installer quietly; it closes this app, updates it and opens it again."""
+    """Start the installer quietly; it closes this app, updates it and opens it again.
+
+    On a Mac: open the disk image, for the user to drag Ghost onto Applications.
+    """
+    if IS_MAC:
+        subprocess.run(["open", str(path)], check=True)
+        return
     args = [str(path), "/SILENT", "/SP-", "/NOCANCEL", "/CLOSEAPPLICATIONS", "/NORESTART"]
     if os.name == "nt":
         import ctypes
@@ -120,5 +132,5 @@ def run_installer(path: Path) -> None:
         rc = ctypes.windll.shell32.ShellExecuteW(None, "open", args[0], params, str(path.parent), 1)
         if rc <= 32:
             raise RuntimeError("Windows did not start the installer.")
-    else:  # pragma: no cover - the app is Windows-only
+    else:  # pragma: no cover
         subprocess.Popen(args)

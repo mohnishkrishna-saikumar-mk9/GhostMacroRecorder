@@ -7,14 +7,12 @@ models, updater) is shared with the rest of the app; this module is only the int
 
 from __future__ import annotations
 
-import ctypes
 import os
 from pathlib import Path
 import threading
 import time
 from typing import Optional
 import webbrowser
-import winsound
 
 from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QVariantAnimation, QEasingCurve, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
@@ -26,6 +24,8 @@ from PySide6.QtWidgets import (
 
 from src import autostart, updater
 from src.app_paths import APP_NAME, APP_TAGLINE, APP_VERSION, get_macros_dir, get_resource_path, get_settings_path, get_user_data_dir
+from src.backend import IS_MAC, get_foreground_root_window, get_window_target, list_visible_windows
+from src.gui import native
 from src.gui.theme import LANES, LANE_OF, Theme, stylesheet
 from src.gui.tray import QtTray
 from src.gui.widgets import (
@@ -36,12 +36,14 @@ from src.models import AppSettings, Macro, MacroEvent, WindowTarget
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
 from src.steps import remove_steps
-from src.win32_backend import (get_foreground_root_window, get_window_target, is_on_other_desktop,
-                               list_visible_windows)
+
+if IS_MAC:
+    from src import mac_backend
 
 SETTINGS_PATH = get_settings_path()
 MACROS_DIR = get_macros_dir()
-user32 = ctypes.windll.user32
+COMPUTER = "the Mac" if IS_MAC else "the PC"
+TRAY = "menu bar" if IS_MAC else "tray"
 
 
 def fmt_timecode(seconds: float) -> str:
@@ -177,7 +179,7 @@ class MainWindow(QMainWindow):
         "Background": "Plays inside the target window on its own. Your mouse and keyboard stay free — "
         "keep working in other apps, or on another desktop, while it runs.",
         "Foreground": "Moves your real mouse and presses real keys, like a person would. Don't touch "
-        "the PC while it plays. Use this if an app ignores Background mode.",
+        f"{COMPUTER} while it plays. Use this if an app ignores Background mode.",
     }
     LIMIT_HELP = {
         "Repeat count": "Play the macro a set number of times. 0 = keep repeating until you press Stop.",
@@ -279,6 +281,8 @@ class MainWindow(QMainWindow):
         self.ticker.start(100)
         QTimer.singleShot(6000, self._auto_update_check)
         self._start_hidden = start_hidden
+        if IS_MAC:  # later: starting up also makes the app active, and --tray must stay hidden
+            QTimer.singleShot(3000, lambda: QApplication.instance().applicationStateChanged.connect(self._on_app_state))
 
     # ================================================================== build
     def _build(self) -> None:
@@ -725,9 +729,11 @@ class MainWindow(QMainWindow):
         row.addWidget(self.seg_theme, 1)
         lay.addSpacing(2)
         lay.addLayout(row)
-        self.sw_tray = self._option(lay, "Keep running in the tray when closed",
+        self.sw_tray = self._option(lay, f"Keep running in the {TRAY} when closed",
+                                    "The ghost in the menu bar stays; its Exit quits." if IS_MAC else
                                     "✕ hides Ghost by the clock; tray ghost → Exit quits.")
-        self.sw_autostart = self._option(lay, "Start with Windows", "Opens quietly in the tray when you sign in.",
+        self.sw_autostart = self._option(lay, "Open at login" if IS_MAC else "Start with Windows",
+                                         f"Opens quietly in the {TRAY} when you sign in.",
                                          on_toggle=lambda _v: self._on_autostart_toggled())
         self.sw_on_top = self._option(lay, "Always on top", "Keep Ghost above other windows.")
         self.sw_updates = self._option(lay, "Tell me when a new version is out",
@@ -743,7 +749,8 @@ class MainWindow(QMainWindow):
     def _build_footer(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.lbl_footer = label("Elevated targets need this app run as Administrator. "
+        self.lbl_footer = label("Many Mac apps ignore background clicks. If yours does, use Foreground mode." if IS_MAC else
+                                "Elevated targets need this app run as Administrator. "
                                 "Chromium/UWP apps may need Foreground mode.", "muted")
         self.lbl_footer.setStyleSheet("font-size: 10px;")
         row.addWidget(self.lbl_footer)
@@ -1010,22 +1017,15 @@ class MainWindow(QMainWindow):
         for d in getattr(self, "_key_dots", []):
             d.setStyleSheet(f"color: {Theme.c(d.property('dot'))}; font-size: 11px;")
 
-    def _hwnd(self) -> int:
-        return int(self.winId())
-
     def _dark_title_bar(self) -> None:
         try:
-            on = ctypes.c_int(1 if Theme.dark else 0)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(self._hwnd(), 20, ctypes.byref(on), ctypes.sizeof(on))
+            native.dark_title_bar(self, Theme.dark)
         except Exception:
             pass
 
     def _apply_on_top(self) -> None:
-        HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
-        flags = 0x0001 | 0x0002 | 0x0010  # NOSIZE | NOMOVE | NOACTIVATE
         try:
-            user32.SetWindowPos(self._hwnd(), HWND_TOPMOST if self.settings.always_on_top else HWND_NOTOPMOST,
-                                0, 0, 0, 0, flags)
+            native.set_on_top(self, self.settings.always_on_top)
         except Exception:
             pass
 
@@ -1179,6 +1179,7 @@ class MainWindow(QMainWindow):
         Qt.Key_Delete: "DELETE", Qt.Key_Home: "HOME", Qt.Key_End: "END", Qt.Key_Pause: "PAUSE",
         Qt.Key_ScrollLock: "SCROLLLOCK",
     }
+    COMBO_KEYS = "Ctrl/Option/Cmd" if IS_MAC else "Ctrl/Alt"
     MODIFIER_KEYS = {Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_CapsLock, Qt.Key_NumLock,
                      Qt.Key_AltGr, Qt.Key_Menu}
 
@@ -1201,19 +1202,23 @@ class MainWindow(QMainWindow):
         elif k in self.NAMED_KEYS:
             key = self.NAMED_KEYS[k]
         else:
-            self.lbl_hotkey_msg.setText(f"“{e.text() or 'That key'}” can't be used. Try an F-key or a Ctrl/Alt combo.")
+            self.lbl_hotkey_msg.setText(f"“{e.text() or 'That key'}” can't be used. Try an F-key or a {self.COMBO_KEYS} combo.")
             return
         mods = e.modifiers()
         parts = []
-        if mods & Qt.ControlModifier:
+        # On a Mac, Qt says "Control" for the Command key and "Meta" for the real Control key
+        if mods & (Qt.MetaModifier if IS_MAC else Qt.ControlModifier):
             parts.append("CTRL")
+        if IS_MAC and mods & Qt.ControlModifier:
+            parts.append("CMD")
         if mods & Qt.AltModifier:
             parts.append("ALT")
         if mods & Qt.ShiftModifier:
             parts.append("SHIFT")
         combo = canonical_hotkey("+".join(parts + [key]))
-        if (len(key) == 1 or key == "SPACE") and not ({"CTRL", "ALT"} & set(parts)):
-            self.lbl_hotkey_msg.setText("Letters, numbers and Space need Ctrl or Alt with them — otherwise you couldn't type them.")
+        if (len(key) == 1 or key == "SPACE") and not ({"CTRL", "ALT", "CMD"} & set(parts)):
+            keys = self.COMBO_KEYS.replace("/", " or ")
+            self.lbl_hotkey_msg.setText(f"Letters, numbers and Space need {keys} with them — otherwise you couldn't type them.")
             return
         for attr, text in self.HOTKEY_LABELS.items():
             if attr != field.attr and canonical_hotkey(getattr(self.settings, attr)) == combo:
@@ -1262,9 +1267,13 @@ class MainWindow(QMainWindow):
         want = self.sw_autostart.isChecked()
         try:
             autostart.set_enabled(want)
-            self._set_status("Ghost will start with Windows" if want else "Ghost won't start with Windows", "ok")
-        except PermissionError:
+            when = "when you log in" if IS_MAC else "with Windows"
+            self._set_status(f"Ghost will start {when}" if want else f"Ghost won't start {when}", "ok")
+        except PermissionError as exc:
             self.sw_autostart.set_quietly(autostart.is_enabled())
+            if IS_MAC:
+                self._set_status(f"Couldn't change startup setting: {exc}", "warn")
+                return
             self._set_status("Windows security blocked the startup setting", "warn")
             if QMessageBox.question(
                 self, "Start with Windows",
@@ -1272,14 +1281,14 @@ class MainWindow(QMainWindow):
                 "You can still do it yourself: put a shortcut to Ghost Macro Recorder in your Startup folder.\n\n"
                 "Open the Startup folder now?",
             ) == QMessageBox.Yes:
-                os.startfile(autostart.startup_folder())  # noqa: S606
+                native.open_path(autostart.startup_folder())
         except OSError as exc:
             self.sw_autostart.set_quietly(autostart.is_enabled())
             self._set_status(f"Couldn't change startup setting: {exc}", "warn")
 
     def open_macros_folder(self) -> None:
         MACROS_DIR.mkdir(parents=True, exist_ok=True)
-        os.startfile(MACROS_DIR)  # noqa: S606
+        native.open_path(MACROS_DIR)
 
     # ================================================================== record & play
     def toggle_record(self) -> None:
@@ -1298,7 +1307,7 @@ class MainWindow(QMainWindow):
             if self.settings.minimize_on_record:
                 self._show_after_run()
             return
-        if not self._confirm_discard("start a new recording"):
+        if not self._mac_allows("record") or not self._confirm_discard("start a new recording"):
             return
         self._on_settings_changed()
         if self.settings.record_scope == "target" and self._selected_target is None:
@@ -1322,6 +1331,34 @@ class MainWindow(QMainWindow):
             self.show_from_tray()
             self._set_status(f"Record failed: {exc}", "rec")
 
+    def _mac_allows(self, what: str) -> bool:
+        """macOS asks the user before an app may record or send input. Explain it instead of failing silently."""
+        if not IS_MAC:
+            return True
+        if what == "record":
+            allowed, ask = mac_backend.can_listen, mac_backend.ask_to_listen
+            page, name, why = "ListenEvent", "Input Monitoring", "record your clicks and keys"
+        else:
+            allowed, ask = mac_backend.can_control, mac_backend.ask_to_control
+            page, name, why = "Accessibility", "Accessibility", "click and type for you"
+        if allowed():
+            return True
+        ask()  # puts Ghost in the list, so it only has to be switched on
+        self.show_from_tray()
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Information)
+        box.setWindowTitle("Permission needed")
+        box.setText(f"macOS needs your OK before Ghost can {why}.")
+        box.setInformativeText(f"Open System Settings › Privacy & Security › {name} and switch on {APP_NAME}. "
+                               "Then quit Ghost and open it again.")
+        settings = box.addButton("Open settings", QMessageBox.AcceptRole)
+        box.addButton("Not now", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is settings:
+            mac_backend.open_privacy_settings(page)
+        self._set_status(f"Allow Ghost in System Settings › {name}, then open it again", "warn")
+        return False
+
     def toggle_play(self) -> None:
         if self.recorder.is_recording:
             return
@@ -1334,6 +1371,8 @@ class MainWindow(QMainWindow):
             return
         if not self.macro.events:
             self._set_status("Record or open a macro first", "warn")
+            return
+        if not self._mac_allows("play"):
             return
         self._on_settings_changed()
         if self.settings.minimize_on_play:
@@ -1455,7 +1494,7 @@ class MainWindow(QMainWindow):
                     self.tray.notify(APP_NAME, f"Finished: {message}")
                 elif self.settings.on_finish == "sound":
                     try:
-                        winsound.MessageBeep(winsound.MB_ICONASTERISK)
+                        native.beep()
                     except Exception:
                         pass
             if self.settings.minimize_on_play and not self._is_closing:
@@ -1600,6 +1639,7 @@ class MainWindow(QMainWindow):
             f"Hotkeys: {display_hotkey(s.hotkey_record)} Record · {display_hotkey(s.hotkey_play)} Play · "
             f"{display_hotkey(s.hotkey_stop)} Stop<br><br>"
             f"Settings &amp; macros folder:<br>{get_user_data_dir()}<br><br>"
+            "Tip: if an app ignores background input, switch Play to Foreground." if IS_MAC else
             "Tip: if an app runs as Administrator or ignores background input, switch Play to Foreground.",
         )
 
@@ -1691,7 +1731,13 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _install_update(self, path) -> None:
-        self.lbl_update.setText("Installing… Ghost will close and open again.")
+        if IS_MAC:
+            QMessageBox.information(
+                self, "Update", "The new version opens in a window. Ghost closes now: drag the new one onto "
+                "Applications, choose Replace, then open it.\n\nmacOS may ask for the two permissions again. If Ghost "
+                "is already switched on in the list, remove it there with − first.")
+        self.lbl_update.setText("Installing… Ghost will close." if IS_MAC else
+                                "Installing… Ghost will close and open again.")
         try:
             updater.run_installer(path)
         except Exception as exc:
@@ -1728,8 +1774,8 @@ class MainWindow(QMainWindow):
 
     def _show_after_run(self) -> None:
         """Bring Ghost back, but never pull the user away from the desktop they are on now."""
-        if is_on_other_desktop(self._hwnd()):
-            user32.ShowWindow(self._hwnd(), 4)  # SW_SHOWNOACTIVATE: back from minimized, without switching to it
+        if native.is_elsewhere(self):
+            native.show_quietly(self)
         else:
             self.show_from_tray()
 
@@ -1742,7 +1788,7 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         try:
-            user32.SetForegroundWindow(self._hwnd())
+            native.bring_forward(self)
         except Exception:
             pass
         self._dark_title_bar()
@@ -1765,6 +1811,18 @@ class MainWindow(QMainWindow):
             return
         e.ignore()
         self.request_exit()
+
+    def quit_requested(self) -> bool:
+        """macOS wants to quit Ghost. True: wait, we ask about unsaved work first and then quit ourselves."""
+        if self._is_closing:
+            return False
+        QTimer.singleShot(0, self.request_exit)
+        return True
+
+    def _on_app_state(self, state) -> None:
+        """A click on the Dock icon brings a hidden window back, as in any Mac app."""
+        if state == Qt.ApplicationActive and self.isHidden() and not self._is_closing:
+            self.show_from_tray()
 
     def request_exit(self) -> None:
         if self.recorder.is_recording or self.is_playing:

@@ -105,3 +105,87 @@ jobs:
         with:
           files: dist/GhostMacroRecorder-Setup.exe
           body_path: release-notes.md
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]  # Apple silicon, Intel
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Stamp version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i '' -E "s/^APP_VERSION = \".*\"/APP_VERSION = \"${GITHUB_REF_NAME#v}\"/" src/app_paths.py
+
+      - name: Run unit tests
+        shell: bash
+        run: python -m pytest -v 2>&1 | tee step.log
+
+      - name: Build app and disk image
+        shell: bash
+        run: ./build_mac.sh 2>&1 | tee step.log
+
+      # The packaged app must start: a missing library only shows up here
+      - name: Start the app once
+        run: |
+          "dist/Ghost Macro Recorder.app/Contents/MacOS/GhostMacroRecorder" --tray & pid=$!
+          sleep 15
+          log="$HOME/Library/Application Support/GhostMacroRecorder/error.log"
+          cp "$log" step.log 2>/dev/null || echo "no error.log" > step.log
+          cat step.log
+          kill -0 $pid  # fails if it has crashed
+          kill $pid
+          ! grep -q Traceback "$log" 2>/dev/null
+
+      # Logs need a GitHub sign-in, annotations don't: show the end of the failed step's output there
+      - name: Show what failed
+        if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib
+          log = pathlib.Path("step.log")
+          text = log.read_text(errors="replace")[-27000:] if log.exists() else "no output"
+          for i in range(0, len(text), 3000):
+              part = text[i:i + 3000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Output {i // 3000 + 1}::{part}")
+          PY
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: GhostMacroRecorder-${{ matrix.runner }}
+          path: dist/*.dmg
+
+  # After the Windows release exists: adds the disk images to it
+  publish-mac:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: GhostMacroRecorder-macos-*
+          merge-multiple: true
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg

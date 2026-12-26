@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.models import MODIFIER_KIND, MODIFIER_NAMES, MacroEvent
+from src.models import MODIFIER_KIND, MODIFIER_LABEL, MODIFIER_NAMES, MacroEvent
 
 # A key that was already down counts as part of a combo only if it overlaps the modifier this
 # long. Fast typists overlap keys for a moment ("a" still down when Shift goes down for "B").
@@ -102,11 +102,12 @@ def group_steps(events: list[MacroEvent]) -> list[Step]:
         indices = list(press.indices)
         for hold in press.holds:  # shown with the first key of the hold
             indices += [i for i in hold.indices if i not in used]
-        names = [name for name in MODIFIER_NAMES if name in press.kinds]
+        names = [MODIFIER_LABEL.get(name, name) for name in MODIFIER_NAMES if name in press.kinds]
         add(press, indices, " + ".join([*names, key_label(events[press.indices[0]])]))
     for hold in holds:
         if not hold.members:
-            add(hold, hold.indices, next(iter(hold.kinds)))
+            kind = next(iter(hold.kinds))
+            add(hold, hold.indices, MODIFIER_LABEL.get(kind, kind))
     steps += [Step([i]) for i in range(len(events)) if i not in used]
     steps.sort(key=lambda s: s.indices[0])
     return steps
