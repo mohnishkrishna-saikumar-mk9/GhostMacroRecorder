@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 
 import pytest
 
@@ -22,6 +23,9 @@ def window():
     win.setReleasedWhenClosed_(False)
     win.setTitle_("Ghost test window")
     win.orderFrontRegardless()
+    deadline = time.monotonic() + 5  # macOS lists a new window before it knows its size
+    while mac_backend.get_client_size(win.windowNumber()) == (0, 0) and time.monotonic() < deadline:
+        AppKit.NSRunLoop.currentRunLoop().runUntilDate_(AppKit.NSDate.dateWithTimeIntervalSinceNow_(0.05))
     yield win
     win.close()
 
