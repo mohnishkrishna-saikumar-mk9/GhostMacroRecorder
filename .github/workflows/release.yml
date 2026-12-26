@@ -135,10 +135,12 @@ jobs:
         run: sed -i '' -E "s/^APP_VERSION = \".*\"/APP_VERSION = \"${GITHUB_REF_NAME#v}\"/" src/app_paths.py
 
       - name: Run unit tests
-        run: python -m pytest -q
+        shell: bash
+        run: python -m pytest -v 2>&1 | tee step.log
 
       - name: Build app and disk image
-        run: ./build_mac.sh
+        shell: bash
+        run: ./build_mac.sh 2>&1 | tee step.log
 
       # The packaged app must start: a missing library only shows up here
       - name: Start the app once
@@ -146,10 +148,24 @@ jobs:
           "dist/Ghost Macro Recorder.app/Contents/MacOS/GhostMacroRecorder" --tray & pid=$!
           sleep 15
           log="$HOME/Library/Application Support/GhostMacroRecorder/error.log"
-          if [ -s "$log" ]; then cat "$log"; fi
+          cp "$log" step.log 2>/dev/null || echo "no error.log" > step.log
+          cat step.log
           kill -0 $pid  # fails if it has crashed
           kill $pid
           ! grep -q Traceback "$log" 2>/dev/null
+
+      # Logs need a GitHub sign-in, annotations don't: show the end of the failed step's output there
+      - name: Show what failed
+        if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib
+          log = pathlib.Path("step.log")
+          text = log.read_text(errors="replace")[-27000:] if log.exists() else "no output"
+          for i in range(0, len(text), 3000):
+              part = text[i:i + 3000].replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Output {i // 3000 + 1}::{part}")
+          PY
 
       - name: Upload disk image
         uses: actions/upload-artifact@v4
