@@ -73,9 +73,12 @@ async function releases() {
   });
 
   document.querySelectorAll('[data-asset]').forEach((el) => {
-    const file = latest.assets.find((a) => a.name === el.dataset.asset);
-    if (file) el.querySelector('.btn-size').textContent = fmtMB(file.size);
-    else el.href = latest.html_url; // this release doesn't have it (yet): show what there is
+    // the Mac files come a little after a release: until then, offer the newest version that has one
+    const from = list.find((r) => r.assets.some((a) => a.name === el.dataset.asset));
+    if (!from) { el.href = latest.html_url; return; }
+    const file = from.assets.find((a) => a.name === el.dataset.asset);
+    el.href = file.browser_download_url;
+    el.querySelector('.btn-size').textContent = `${from === latest ? '' : `${from.tag_name}, `}${fmtMB(file.size)}`;
   });
 
   const ol = document.querySelector('[data-rel-list]');
