@@ -93,6 +93,9 @@ class Bridge(QObject):
     download_failed = Signal(str)
 
 
+SPEED_STEP = 0.05  # the speed slider counts in these; 5 to 100 is 0.25x to 5x
+
+
 def label(text: str = "", role: str = "", wrap: bool = False) -> QLabel:
     lbl = QLabel(text)
     if role:
@@ -598,10 +601,23 @@ class MainWindow(QMainWindow):
         row.addStretch(1)
         self.lbl_speed = QLabel("1.00×")
         self.lbl_speed.setObjectName("speed")
-        row.addWidget(self.lbl_speed)
-        lay.addLayout(row)
+        self.lbl_speed.setAlignment(Qt.AlignCenter)
+        self.lbl_speed.setMinimumWidth(48)
         self.slider_speed = QSlider(Qt.Horizontal)
-        self.slider_speed.setRange(1, 20)  # x 0.25
+        self.slider_speed.setRange(5, 100)
+        self.slider_speed.setPageStep(5)
+        self.btn_slower, self.btn_faster = QPushButton("\u2212"), QPushButton("+")
+        for button, way, name in ((self.btn_slower, -1, "Slower"), (self.btn_faster, 1, "Faster")):
+            button.setObjectName("ghost")
+            button.setFixedSize(26, 24)
+            button.setStyleSheet("padding: 0; min-height: 0; font-size: 14px;")
+            button.setAutoRepeat(True)  # hold it to keep going
+            button.setToolTip(f"{name} by {SPEED_STEP:g}\u00d7")
+            button.setAccessibleName(name)
+            button.clicked.connect(lambda _=False, w=way: self.slider_speed.setValue(self.slider_speed.value() + w))
+        for w in (self.btn_slower, self.lbl_speed, self.btn_faster):
+            row.addWidget(w)
+        lay.addLayout(row)
         self.slider_speed.valueChanged.connect(self._on_speed)
         self.slider_speed.sliderReleased.connect(self._on_settings_changed)
         lay.addWidget(self.slider_speed)
@@ -789,7 +805,7 @@ class MainWindow(QMainWindow):
         self.seg_scope.set_value("This window only" if s.record_scope == "target" else "Every window", animate=False)
         self.seg_mode.set_value("Background" if s.playback_mode == "background" else "Foreground", animate=False)
         self.slider_speed.blockSignals(True)
-        self.slider_speed.setValue(max(1, min(20, round(s.speed / 0.25))))
+        self.slider_speed.setValue(round(s.speed / SPEED_STEP))
         self.slider_speed.blockSignals(False)
         self.lbl_speed.setText(f"{s.speed:.2f}×")
         rev = {v: k for k, v in self.COUNTDOWN.items()}
@@ -828,7 +844,7 @@ class MainWindow(QMainWindow):
         self._update_estimate()
 
     def _on_speed(self, value: int) -> None:
-        self.settings.speed = round(value * 0.25, 2)
+        self.settings.speed = round(value * SPEED_STEP, 2)
         self.lbl_speed.setText(f"{self.settings.speed:.2f}×")
         if not self.slider_speed.isSliderDown():
             self._on_settings_changed()
@@ -839,7 +855,7 @@ class MainWindow(QMainWindow):
         s = self.settings
         s.playback_mode = "background" if self.seg_mode.value() == "Background" else "foreground"
         s.record_scope = "target" if self.seg_scope.value() == "This window only" else "all"
-        s.speed = round(self.slider_speed.value() * 0.25, 2)
+        s.speed = round(self.slider_speed.value() * SPEED_STEP, 2)
         s.record_mouse_moves = self.sw_moves.isChecked()
         s.scale_coordinates = self.sw_scale.isChecked()
         s.minimize_on_record = self.sw_min_rec.isChecked()

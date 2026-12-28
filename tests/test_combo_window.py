@@ -30,6 +30,25 @@ def window(monkeypatch, tmp_path):
     app.processEvents()
 
 
+def test_speed_goes_in_steps_of_five_hundredths(window) -> None:
+    from src.gui import window as module
+
+    window.settings = AppSettings(speed=1.35)
+    window._load_settings_into_ui()
+    assert window.lbl_speed.text() == "1.35×"
+    window.btn_faster.click()
+    assert window.settings.speed == 1.4 and window.lbl_speed.text() == "1.40×"
+    window.btn_slower.click()
+    window.btn_slower.click()
+    assert window.settings.speed == 1.3
+    assert AppSettings.load(module.SETTINGS_PATH).speed == 1.3  # survives a restart
+    window.slider_speed.setValue(0)
+    assert window.settings.speed == 0.25
+    window.slider_speed.setValue(999)
+    window.btn_faster.click()
+    assert window.settings.speed == 5.0
+
+
 def key(t: float, down: bool, vk: int) -> MacroEvent:
     return MacroEvent(timestamp=t, event_type="key_down" if down else "key_up", target=TARGET, vk_code=vk)
 
