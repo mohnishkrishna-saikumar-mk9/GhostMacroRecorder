@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import plistlib
+import os
 import sys
 
 IS_MAC = sys.platform == "darwin"
@@ -19,6 +20,9 @@ VALUE_NAME = "GhostMacroRecorder"
 
 
 def launch_command() -> str:
+    app = os.environ.get("GHOST_APP")  # the window, which starts this program
+    if app:
+        return f'"{app}" --tray'
     if getattr(sys, "frozen", False):  # installed .exe
         return f'"{sys.executable}" --tray'
     # Running from source: use pythonw.exe so no console window appears
@@ -37,10 +41,11 @@ def _set_agent(enabled: bool) -> None:
     if not enabled:
         path.unlink(missing_ok=True)
         return
-    command = [sys.executable, "--tray"]
-    if not getattr(sys, "frozen", False):
+    app = os.environ.get("GHOST_APP") or sys.executable
+    command = [app, "--tray"]
+    if app == sys.executable and not getattr(sys, "frozen", False):
         command.insert(1, str(Path(__file__).resolve().parent.parent / "main.py"))
-    elif sys.executable.startswith("/Volumes/") or "/AppTranslocation/" in sys.executable:
+    elif app.startswith("/Volumes/") or "/AppTranslocation/" in app:
         # Opened from the disk image: that place is gone after a restart
         raise OSError("move Ghost to the Applications folder first, then open it from there")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,8 +80,6 @@ def set_enabled(enabled: bool) -> None:
 
 def startup_folder() -> Path:
     """The user's Startup folder (shortcuts here run at sign-in)."""
-    import os
-
     if IS_MAC:
         return _agent_file().parent
 

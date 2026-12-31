@@ -12,7 +12,7 @@ if sys.platform != "darwin":
 import AppKit
 import Quartz
 
-from src import autostart, hotkeys, mac_backend, mac_hotkeys, single_instance, updater
+from src import autostart, hotkeys, mac_backend, mac_hotkeys, updater
 from src.mac_keys import FLAG_COMMAND, FLAG_SHIFT, Button, Key, KeyCode
 
 
@@ -111,17 +111,3 @@ def test_autostart_and_updates(tmp_path, monkeypatch) -> None:
     autostart.set_enabled(False)
     assert not autostart.is_enabled()
     assert updater.ASSET.endswith(".dmg")
-
-
-def test_second_copy_wakes_the_first(tmp_path, monkeypatch) -> None:
-    import tempfile
-    import threading
-    from pathlib import Path
-
-    folder = Path(tempfile.mkdtemp(dir="/tmp"))  # pytest's own path is too long for a socket
-    monkeypatch.setattr(single_instance, "get_user_data_dir", lambda: folder)
-    shown = threading.Event()
-    assert single_instance.acquire_single_instance()
-    single_instance.listen_for_show_requests(shown.set)
-    assert not single_instance.acquire_single_instance()
-    assert shown.wait(3)

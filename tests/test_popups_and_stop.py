@@ -193,59 +193,54 @@ class FakePlayer:
 
 
 @pytest.fixture
-def window(monkeypatch, tmp_path):
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    from src.gui import window as module
+def ghost(monkeypatch, tmp_path):
+    from src import engine as module
 
-    app = QApplication.instance() or QApplication([])
     FakePlayer.made = []
     monkeypatch.setattr(module, "MacroPlayer", FakePlayer)
     monkeypatch.setattr(module, "SETTINGS_PATH", tmp_path / "config.json")
     monkeypatch.setattr(module, "MACROS_DIR", tmp_path / "macros")
     monkeypatch.setattr(module.GlobalHotkeyManager, "start", lambda self: None)
-    monkeypatch.setattr(module.QtTray, "start", lambda self: None)
-    win = module.MainWindow(start_hidden=True)
-    win.notes = []
-    monkeypatch.setattr(win.tray, "notify", lambda *a: win.notes.append(a))
-    win.macro.events = click(0, MAIN)
-    win._targets = [MAIN, WindowTarget(hwnd=556), WindowTarget(hwnd=557)]
-    yield win
-    win._is_closing = True
-    win.ticker.stop()
-    win.deleteLater()
-    app.processEvents()
+    ghost = module.Engine(lambda event, data: ghost.notes.append(data) if event == "notify" else None)
+    ghost.notes = []
+    ghost.macro.events = click(0, MAIN)
+    ghost._targets = [MAIN, WindowTarget(hwnd=556), WindowTarget(hwnd=557)]
+    return ghost
 
 
-def test_stop_reaches_every_window_after_the_first_has_finished(window) -> None:
-    window.settings.on_finish = "notify"
-    window._start_playback()
+def test_stop_reaches_every_window_after_the_first_has_finished(ghost) -> None:
+    ghost.settings.on_finish = "notify"
+    ghost._start_playback()
     first, second, third = FakePlayer.made
     first.finish()
-    assert window.is_playing and "2 more windows" in window.lbl_status.text()
+    ghost.run_pending()
+    assert ghost.is_playing and "2 more windows" in ghost.status[0]
 
-    window.toggle_play()  # Play again means Stop, not a second run that forgets the others
-    assert not (second.is_playing or third.is_playing or window.is_playing)
+    ghost.cmd_play()  # Play again means Stop, not a second run that forgets the others
+    ghost.run_pending()
+    assert not (second.is_playing or third.is_playing or ghost.is_playing)
     assert len(FakePlayer.made) == 3
-    assert window.lbl_status.text() == "Playback stopped."
-    assert window.notes == []
+    assert ghost.status[0] == "Playback stopped"
+    assert ghost.notes == []
 
-    window._start_playback()
+    ghost._start_playback()
     second, third = FakePlayer.made[3:]
-    window.stop_all()
+    ghost.cmd_stop()
     assert not (first.is_playing or second.is_playing or third.is_playing)
 
 
-def test_finish_is_reported_once_with_the_most_useful_message(window) -> None:
-    window.settings.on_finish = "notify"
-    window._start_playback()
+def test_finish_is_reported_once_with_the_most_useful_message(ghost) -> None:
+    ghost.settings.on_finish = "notify"
+    ghost._start_playback()
     first, second, third = FakePlayer.made
     first.finish()
     second.finish("Playback complete — but game.exe wasn't open, so 1 action was skipped.")
-    assert window.notes == []
+    ghost.run_pending()
+    assert ghost.notes == []
     third.finish()
-    assert len(window.notes) == 1 and "skipped" in window.notes[0][1]
-    assert "skipped" in window.lbl_status.text()
+    ghost.run_pending()
+    assert len(ghost.notes) == 1 and "skipped" in ghost.notes[0]["body"]
+    assert "skipped" in ghost.status[0]
 
 
 # --- settings file --------------------------------------------------------

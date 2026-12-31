@@ -64,7 +64,7 @@ def _pooled(fn):
 
 
 def enable_dpi_awareness() -> None:
-    """Nothing to do: macOS and Qt both count in points."""
+    """Nothing to do: macOS counts in points."""
 
 
 # ---------------------------------------------------------------- permissions

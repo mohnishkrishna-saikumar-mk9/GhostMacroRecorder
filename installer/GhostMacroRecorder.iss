@@ -38,6 +38,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+[InstallDelete]
+; Left over from versions up to 1.2.2, which had another kind of window
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "..\dist\GhostMacroRecorder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -65,6 +69,8 @@ var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#AppExe}', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM GhostEngine.exe', '', SW_HIDE,
     ewWaitUntilTerminated, ResultCode);
   Sleep(700);
 end;

@@ -1,4 +1,4 @@
-# Build Ghost Macro Recorder: icons -> tests -> PyInstaller app folder -> Setup installer
+# Build Ghost Macro Recorder: icons -> tests -> engine (PyInstaller) -> app folder (Electron) -> Setup installer
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -9,9 +9,13 @@ Write-Host "2. Running unit tests..."
 .\.venv\Scripts\python.exe -m pytest -q
 if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
 
-Write-Host "3. Packaging app folder via PyInstaller..."
-.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GhostMacroRecorder.spec
+Write-Host "3. Building the engine and the app folder..."
+.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GhostEngine.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+npm ci --prefix app
+if ($LASTEXITCODE -ne 0) { throw "npm failed (Node.js 22 or newer is needed)" }
+node app\pack.mjs
+if ($LASTEXITCODE -ne 0) { throw "Packaging failed" }
 
 Write-Host "4. Building Setup installer via Inno Setup..."
 $iscc = @(

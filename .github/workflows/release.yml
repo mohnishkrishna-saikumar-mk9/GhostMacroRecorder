@@ -23,6 +23,13 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -46,8 +53,24 @@ jobs:
       - name: Generate app icon assets
         run: python scripts/generate_icon.py
 
-      - name: Build app folder (PyInstaller)
-        run: python -m PyInstaller --clean --noconfirm GhostMacroRecorder.spec
+      - name: Build the engine (PyInstaller)
+        run: python -m PyInstaller --clean --noconfirm GhostEngine.spec
+
+      - name: Build the app folder (Electron)
+        shell: bash
+        run: |
+          npm ci --prefix app
+          node app/pack.mjs
+
+      # The packaged app must start its engine: a missing library only shows up here
+      - name: Start the app once
+        shell: pwsh
+        run: |
+          Start-Process dist\GhostMacroRecorder\GhostMacroRecorder.exe -ArgumentList '--tray'
+          Start-Sleep 15
+          Get-Content "$env:APPDATA\GhostMacroRecorder\error.log" -ErrorAction SilentlyContinue
+          Get-Process GhostMacroRecorder, GhostEngine -ErrorAction Stop
+          taskkill /F /T /IM GhostMacroRecorder.exe
 
       - name: Build Setup installer (Inno Setup)
         shell: pwsh
@@ -125,6 +148,13 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -151,6 +181,7 @@ jobs:
           cp "$log" step.log 2>/dev/null || echo "no error.log" > step.log
           cat step.log
           kill -0 $pid  # fails if it has crashed
+          pgrep -x GhostEngine  # so must its engine
           kill $pid
           ! grep -q Traceback "$log" 2>/dev/null
 

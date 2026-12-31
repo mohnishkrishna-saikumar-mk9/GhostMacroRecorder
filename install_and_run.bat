@@ -20,5 +20,15 @@ if not exist ".venv\Scripts\python.exe" (
     )
 )
 
-start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0main.py"
+if not exist "app\node_modules\electron" (
+    echo Installing the window...
+    call npm ci --prefix app
+    if errorlevel 1 (
+        echo Node.js 22 or newer is required. Please install it from https://nodejs.org/
+        pause
+        exit /b 1
+    )
+)
+
+call "%~dp0launch.bat"
 

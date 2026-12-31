@@ -185,3 +185,68 @@ def remove_steps(events: list[MacroEvent], chosen: list[Step]) -> list[MacroEven
             continue  # Ctrl + click still needs its Ctrl
         drop.update(hold.indices)
     return [ev for i, ev in enumerate(events) if i not in drop]
+
+
+LANE_OF = {"mouse_down": "click", "mouse_up": "click", "key_down": "key", "key_up": "key",
+           "mouse_scroll": "scroll", "mouse_move": "move"}
+
+
+def step_row(step: Step, events: list[MacroEvent]) -> tuple:
+    """What the window shows for a step: (time, length, lane, action, details, window)."""
+    ev, last = events[step.indices[0]], events[step.indices[-1]]
+    if step.combo:
+        action = "Key Combo" if " + " in step.combo else "Key Press"
+        details = step.combo
+    else:
+        action, details = ev.summary()
+        details = details.replace("Client ", "", 1)
+    if ev.event_type == "mouse_scroll":
+        details = f"{abs(ev.scroll_dy)} at ({ev.rel_x}, {ev.rel_y})"
+    if step.mouse:
+        action = action.replace("Down", step.mouse)
+        if step.mouse == "Drag":
+            details += f" to ({last.rel_x}, {last.rel_y})"
+    if step.held >= 0.5:
+        details += f"  ·  held {step.held:.1f}s"
+    return (round(ev.timestamp, 3), round(last.timestamp - ev.timestamp, 3), LANE_OF.get(ev.event_type, "move"),
+            action, details, ev.target.display_label if ev.target else "")
+
+
+class StepList:
+    """The rows of the steps list, kept up to date while recording."""
+
+    def __init__(self) -> None:
+        self.set_events([])
+
+    def set_events(self, events: list[MacroEvent]) -> None:
+        self.events = list(events)
+        self.steps = group_steps(self.events)
+        self.rows = [step_row(step, self.events) for step in self.steps]
+        self._number_of = [0] * len(self.events)
+        for number, step in enumerate(self.steps, start=1):
+            for i in step.indices:
+                self._number_of[i] = number
+        self._reset_tail()
+
+    def _reset_tail(self) -> None:
+        # While recording, only the steps since all keys and buttons were last up can still change
+        self._tail_event, self._tail_row = len(self.events), len(self.rows)
+        self._open: set[int | str] = set()
+
+    def number(self, event_index: int) -> int:
+        """Which step an event belongs to (from 1; 0 = none)."""
+        return self._number_of[event_index] if 0 <= event_index < len(self._number_of) else 0
+
+    def append(self, ev: MacroEvent) -> int:
+        """Add a live event. Returns the first row that may have changed."""
+        self.events.append(ev)
+        name = ev.button if ev.event_type.startswith("mouse") else ev.vk_code
+        if ev.event_type.endswith("_down"):
+            self._open.add(name)
+        elif ev.event_type.endswith("_up"):
+            self._open.discard(name)
+        tail, first = self.events[self._tail_event:], self._tail_row
+        self.rows[first:] = [step_row(step, tail) for step in group_steps(tail)]
+        if not self._open or len(tail) > 2000:
+            self._reset_tail()
+        return first

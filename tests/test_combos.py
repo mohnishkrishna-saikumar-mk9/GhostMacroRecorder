@@ -87,7 +87,7 @@ def button_ev(t: float, what: str, x: int = 0, button: str = "left", target: Win
 
 
 def test_a_click_is_one_step() -> None:
-    from src.gui.widgets import StepsModel
+    from src.steps import StepList
 
     other = WindowTarget(hwnd=TARGET.hwnd + 1, title="Other", process_name="o.exe")
     events = [button_ev(0, "down", 10), button_ev(.1, "up", 11),  # a click
@@ -96,16 +96,16 @@ def test_a_click_is_one_step() -> None:
               button_ev(2.3, "up", 10, "right"),
               button_ev(3, "down", 10), button_ev(3.1, "up", 10, target=other),  # ends in another window
               button_ev(4, "up", 10), button_ev(5, "down", 10)]  # halves without a partner
-    live, final = StepsModel(), StepsModel()
+    live, final = StepList(), StepList()
     for e in events:
         live.append(e)
     final.set_events(events)
-    assert live._rows == final._rows
-    assert [(r[2], r[4]) for r in final._rows] == [
-        ("Left Click", "Client (10, 5)"), ("Left Drag", "Client (10, 5) to (90, 5)  ·  held 0.7s"),
-        ("Mouse Move", "Client (40, 5)"), ("Left Click", "Client (10, 5)"), ("Right Click", "Client (10, 5)"),
-        ("Left Down", "Client (10, 5)"), ("Left Up", "Client (10, 5)"), ("Left Up", "Client (10, 5)"),
-        ("Left Down", "Client (10, 5)")]
+    assert live.rows == final.rows
+    assert [(r[3], r[4]) for r in final.rows] == [
+        ("Left Click", "(10, 5)"), ("Left Drag", "(10, 5) to (90, 5)  ·  held 0.7s"),
+        ("Mouse Move", "(40, 5)"), ("Left Click", "(10, 5)"), ("Right Click", "(10, 5)"),
+        ("Left Down", "(10, 5)"), ("Left Up", "(10, 5)"), ("Left Up", "(10, 5)"),
+        ("Left Down", "(10, 5)")]
     assert remove_steps(events, final.steps[:1]) == events[2:]  # deleting it removes the press and the release
 
 
@@ -247,17 +247,17 @@ def test_each_loop_starts_with_nothing_held() -> None:
 
 # --- live list ------------------------------------------------------------
 def test_live_list_matches_the_final_list() -> None:
-    from src.gui.widgets import StepsModel
+    from src.steps import StepList
 
     events = copy_events() + [ev(1, "down", 0x57), ev(1.1, "down", SHIFT), ev(1.2, "mouse_down"),
                               ev(1.3, "mouse_up"), ev(2, "up", SHIFT), ev(2.1, "up", 0x57), ev(3, "mouse_down")]
-    live, final = StepsModel(), StepsModel()
+    live, final = StepList(), StepList()
     counts = []
     for e in events:
         live.append(e)
-        counts.append(live.rowCount())
+        counts.append(len(live.rows))
     final.set_events(events)
-    assert live._rows == final._rows
+    assert live.rows == final.rows
     assert counts[:4] == [1, 1, 1, 1]  # Ctrl + C stays one row from the first key to the last
-    assert final._rows[0][2] == "Key Combo" and final._rows[0][4].startswith("Ctrl + C")
-    assert [final.step_number(i) for i in range(5)] == [1, 1, 1, 1, 2]
+    assert final.rows[0][3] == "Key Combo" and final.rows[0][4].startswith("Ctrl + C")
+    assert [final.number(i) for i in range(5)] == [1, 1, 1, 1, 2]

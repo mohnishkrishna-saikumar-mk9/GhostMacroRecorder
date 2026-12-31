@@ -1,0 +1,16 @@
+{
+  "name": "ghost-macro-recorder",
+  "productName": "Ghost Macro Recorder",
+  "version": "1.0.0",
+  "description": "Record Once. Run in the Background.",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "node pack.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.3"
+  }
+}

@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0main.py"
+start "" "%~dp0app\node_modules\electron\dist\electron.exe" "%~dp0app"
 

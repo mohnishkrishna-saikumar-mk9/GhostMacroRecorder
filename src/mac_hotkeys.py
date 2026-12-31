@@ -1,7 +1,7 @@
 """Global hotkeys on macOS, with Carbon's RegisterEventHotKey.
 
 It needs no permission and sees nothing but the registered keys. Everything here runs on the main
-thread: that is where macOS delivers hotkeys, through Qt's own event loop.
+thread: that is where macOS delivers hotkeys, through its event loop (see engine.py).
 """
 
 from __future__ import annotations

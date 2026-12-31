@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from src.app_paths import get_resource_path, get_user_data_dir
+from src.app_paths import get_user_data_dir
 from src.models import AppSettings, Macro, MacroEvent, WindowTarget
 
 
@@ -99,11 +99,7 @@ def test_app_settings_roundtrip(tmp_path: Path) -> None:
     assert loaded.hotkey_record == "F8"
 
 
-def test_app_paths_resolve_assets_and_user_dir(tmp_path: Path, monkeypatch) -> None:
-    ico = get_resource_path("assets/app.ico")
-    assert ico.name == "app.ico"
-    assert ico.exists()
-
+def test_app_paths_resolve_user_dir(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("APPDATA", str(tmp_path))
     data_dir = get_user_data_dir()
     assert data_dir == tmp_path / "GhostMacroRecorder"
