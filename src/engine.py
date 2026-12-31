@@ -7,7 +7,7 @@ whenever something changes. Everything runs on one thread, in order; other threa
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import heapq
 import itertools
 import json
@@ -23,10 +23,12 @@ from src import autostart, updater
 from src.app_paths import APP_NAME, APP_VERSION, TEST_BUILD, get_macros_dir, get_settings_path
 from src.backend import IS_MAC, get_foreground_root_window, get_window_target, is_on_other_desktop, list_visible_windows
 from src.hotkeys import GlobalHotkeyManager, canonical_hotkey, display_hotkey
-from src.models import AppSettings, Macro, MacroEvent, WindowTarget, _clean_setting
+from src.keys import is_key, key_fields
+from src.models import MAX_MACRO_EVENTS, AppSettings, Macro, MacroEvent, WindowTarget, _clean_setting
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
-from src.steps import StepList, edit_step, remove_steps, wait_before
+from src.steps import (Clip, StepList, copy_steps, edit_step, key_label, paste_steps, remove_steps, set_end, set_keys,
+                       set_length, step_keys, step_length, wait_before)
 
 if IS_MAC:
     from src import mac_backend
@@ -40,7 +42,8 @@ HOTKEYS = {"record": ("hotkey_record", "Record / stop"), "play": ("hotkey_play",
            "stop": ("hotkey_stop", "Stop everything"), "target": ("hotkey_target", "Target current app")}
 PRIVATE_SETTINGS = {"last_update_check", "skipped_version"}
 COMMANDS = frozenset({
-    "hello", "set", "record", "play", "stop", "new", "open", "save", "undo", "redo", "delete", "trim", "step", "edit",
+    "hello", "set", "record", "play", "stop", "new", "open", "save", "undo", "redo", "delete", "trim", "step", "edit", "key",
+    "listen", "copy", "paste",
     "windows", "target", "pick", "autostart", "capture", "use_key", "check_updates", "update", "skip_update",
     "open_privacy", "quit",
 })
@@ -90,6 +93,7 @@ class Engine:
         self.status = ("Ready to record", "info")
         self._undo: list[list[MacroEvent]] = []
         self._redo: list[list[MacroEvent]] = []
+        self._clip: Optional[Clip] = None  # copied steps
         self._targets: list[WindowTarget] = []  # the chosen windows (several = play in all of them)
         self._choices: list[WindowTarget] = []
         self._picking = 0
@@ -198,7 +202,7 @@ class Engine:
             "autostart": autostart.is_enabled(),
             "name": self.file.stem if self.file else "Untitled macro", "file": str(self.file or ""),
             "dirty": self.dirty, "steps": len(self.steps.rows), "duration": self.macro.duration,
-            "undo": bool(self._undo), "redo": bool(self._redo),
+            "clip": self._clip.steps if self._clip else 0, "undo": bool(self._undo), "redo": bool(self._redo),
             "recording": self.recorder.is_recording, "playing": self.is_playing, "countdown": self._countdown,
             "picking": self._picking, "targets": [self._describe(t) for t in self._targets],
             "status": self.status[0], "tone": self.status[1], "runs": runs, "estimate": estimate,
@@ -632,24 +636,86 @@ class Engine:
 
     def cmd_step(self, row: int) -> dict[str, Any]:
         """What can be changed about a step."""
-        step = self.steps.steps[row]
-        first = self.macro.events[step.indices[0]]
-        return {"wait": round(wait_before(self.macro.events, step), 3) if step.indices[0] else None,
-                "x": first.rel_x if first.event_type.startswith("mouse") else None,
-                "y": first.rel_y if first.event_type.startswith("mouse") else None}
+        events, step = self.macro.events, self.steps.steps[row]
+        first, last = events[step.indices[0]], events[step.indices[-1]]
+        length = step_length(events, step)
+        now: dict[str, Any] = {"wait": round(wait_before(events, step), 3) if step.indices[0] else None,
+                               "held": None if length is None else round(length, 3)}
+        if first.event_type.startswith("mouse"):
+            now.update(x=first.rel_x, y=first.rel_y)
+            if first.button:
+                now["button"] = first.button
+            if step.mouse == "Drag":
+                now.update(to_x=last.rel_x, to_y=last.rel_y)
+            if first.scroll_dy:
+                now["scroll"] = first.scroll_dy
+        elif step.press:
+            vk, modifiers = step_keys(events, step)
+            now.update(vk=vk, modifiers=modifiers, key=key_label(events[step.press.indices[0]]))
+        return now
 
-    def cmd_edit(self, row: int, wait: Optional[float] = None, x: Optional[int] = None, y: Optional[int] = None) -> None:
+    def cmd_key(self, vk: int) -> dict[str, Any]:
+        """The name of a key pressed in the edit window."""
+        return {"vk": vk, "key": key_label(MacroEvent(0, "key_down", **key_fields(vk)))} if is_key(vk) else {}
+
+    def cmd_listen(self, on: bool) -> None:
+        """While the edit window waits for a key, that key must not start or stop Ghost."""
+        self._capturing = bool(on)
+        self.hotkeys.set_suspended(self._capturing)
+
+    def cmd_edit(self, row: int, **changes: Any) -> None:
         if self._busy():
             return
-        now = self.cmd_step(row)
-        new_wait = None if wait is None or now["wait"] is None or abs(wait - now["wait"]) < 0.0006 else \
-            min(86400.0, max(0.0, float(wait)))
-        moved = None not in (x, y, now["x"]) and (x, y) != (now["x"], now["y"])
-        if new_wait is None and not moved:
-            return
-        self._change(edit_step(self.macro.events, self.steps.steps[row], new_wait,
-                               (max(0, int(x)), max(0, int(y))) if moved else None))
-        self.say(f"Changed step {row + 1}", "ok")
+        now, events, step = self.cmd_step(row), self.macro.events, self.steps.steps[row]
+        new = {k: v for k, v in changes.items() if k in now and now[k] is not None and v is not None and v != now[k]}
+
+        def spot(x: str, y: str) -> tuple[int, int]:
+            return max(0, int(new.get(x, now[x]))), max(0, int(new.get(y, now[y])))
+
+        # Changes that keep every event where it is in the list come first: `step` still fits after them
+        if "to_x" in new or "to_y" in new:
+            end = spot("to_x", "to_y")
+            events = set_end(events, step, end)
+            if "x" in new or "y" in new:  # both ends: moving the start below takes the end along
+                x, y = spot("x", "y")
+                events = set_end(events, step, (max(0, end[0] - x + now["x"]), max(0, end[1] - y + now["y"])))
+        if "x" in new or "y" in new:
+            events = edit_step(events, step, None, spot("x", "y"))
+        if new.get("button") in ("left", "right", "middle"):
+            events = [replace(ev, button=new["button"]) if i in step.indices else ev for i, ev in enumerate(events)]
+        if new.get("scroll"):
+            i = step.indices[0]
+            events = [*events[:i], replace(events[i], scroll_dy=max(-1000, min(1000, int(new["scroll"])))), *events[i + 1:]]
+        if "held" in new:
+            events = set_length(events, step, min(86400.0, max(0.0, float(new["held"]))))
+        if "wait" in new:
+            events = edit_step(events, step, min(86400.0, max(0.0, float(new["wait"]))))
+        if ("vk" in new or "modifiers" in new) and is_key(int(new.get("vk", now["vk"]))):
+            events = set_keys(events, step, int(new.get("vk", now["vk"])), list(new.get("modifiers", now["modifiers"])))
+        if events is not self.macro.events:
+            self._change(events)
+            self.say(f"Changed step {row + 1}", "ok")
+
+    def cmd_copy(self, rows: list[int]) -> None:
+        """Copied steps stay ready to paste, also into another macro."""
+        chosen = [self.steps.steps[r] for r in sorted(set(rows)) if 0 <= r < len(self.steps.steps)]
+        if chosen and not self.recorder.is_recording:
+            self._clip = copy_steps(self.macro.events, chosen)
+            self.say(f"Copied {plural(len(chosen), 'step')}", "ok")
+
+    def cmd_paste(self, row: Optional[int] = None, above: bool = False) -> dict[str, Any]:
+        """Put the copied steps below (or above) a row, or at the end. Returns the new rows."""
+        if self._clip is None or self._busy():
+            return {}
+        if len(self.macro.events) + len(self._clip.events) > MAX_MACRO_EVENTS:
+            self.say("The macro would get too long", "warn")
+            return {}
+        step = self.steps.steps[row] if row is not None and 0 <= row < len(self.steps.steps) else None
+        events, at = paste_steps(self.macro.events, self._clip, step, above)
+        self._change(events)
+        self.say(f"Pasted {plural(self._clip.steps, 'step')}", "ok")
+        end = at + len(self._clip.events)
+        return {"rows": [n for n, s in enumerate(self.steps.steps) if at <= s.indices[0] < end]}
 
     # ================================================================== files
     def cmd_new(self, force: bool = False) -> None:

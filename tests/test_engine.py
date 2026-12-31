@@ -144,7 +144,7 @@ def test_every_edit_can_be_undone(ghost) -> None:
     ghost.load(CLICKS)
     ghost.ask("undo")  # nothing to undo yet
     assert ghost.macro.events == CLICKS and not ghost.last("state")["undo"]
-    assert ghost.ask("step", row=2) == {"wait": 1.0, "x": 50, "y": 5}
+    assert ghost.ask("step", row=2) == {"wait": 1.0, "held": 0.1, "x": 50, "y": 5, "button": "left"}
     ghost.ask("edit", row=2, wait=1.0, x=50, y=5)
     assert not ghost.last("state")["undo"]  # nothing was changed
     ghost.ask("edit", row=2, wait=3.0, x=80, y=5)
@@ -162,6 +162,90 @@ def test_every_edit_can_be_undone(ghost) -> None:
     assert ghost.macro.events == edited
     ghost.ask("trim")
     assert not ghost.last("state")["redo"]  # a new edit replaces what was undone
+
+
+def labels(ghost) -> list[str]:
+    return [r[4] for r in ghost.steps.rows]
+
+
+SHORTCUTS = [key(0, True, CTRL), key(.1, True, 0x43), key(.2, False, 0x43), key(.3, True, 0x56),
+             key(.4, False, 0x56), key(.5, False, CTRL), key(1, True, 0x41), key(1.1, False, 0x41)]  # Ctrl + C, V; A
+
+
+def test_keys_of_a_step_can_be_changed(ghost) -> None:
+    ghost.load(SHORTCUTS)
+    assert ghost.ask("step", row=2) == {"wait": .5, "held": .1, "vk": 0x41, "modifiers": [], "key": "A"}
+    ghost.ask("edit", row=2, vk=0x74)
+    assert labels(ghost) == ["Ctrl + C", "Ctrl + V", "F5"]
+    ghost.ask("edit", row=2, vk=0x5A, modifiers=["Shift"])
+    assert labels(ghost)[2] == "Shift + Z"
+    assert [e.char for e in ghost.macro.events if e.vk_code == 0x5A] == ["Z", "Z"]
+    ghost.ask("edit", row=2, modifiers=["Shift", "Ctrl"])
+    assert labels(ghost) == ["Ctrl + C", "Ctrl + V", "Ctrl + Shift + Z"]
+    ghost.ask("edit", row=2, modifiers=[])
+    assert labels(ghost)[2] == "Z" and len(ghost.macro.events) == 8  # no leftover modifiers
+    ghost.ask("edit", row=2, vk=0xA0)
+    assert labels(ghost)[2] == "Shift"
+    ghost.ask("edit", row=2, vk=0x07)  # not a key
+    assert labels(ghost)[2] == "Shift"
+
+
+def test_changing_a_shared_combo_leaves_the_other_step_alone(ghost) -> None:
+    ghost.load(SHORTCUTS)
+    ghost.ask("edit", row=1, vk=0x42, modifiers=[])
+    assert [x for x in labels(ghost) if x != "Ctrl"] == ["Ctrl + C", "B", "A"]
+    held = set()
+    for ev in ghost.macro.events:
+        if ev.vk_code == 0x42 and ev.event_type == "key_down":
+            assert CTRL not in held
+        (held.add if ev.event_type == "key_down" else held.discard)(ev.vk_code)
+    assert not held  # nothing stays pressed
+    assert [e.timestamp for e in ghost.macro.events] == sorted(e.timestamp for e in ghost.macro.events)
+
+
+def test_clicks_drags_and_scrolls_can_be_changed(ghost) -> None:
+    drag = [mouse(0, "down", 10), mouse(.5, "move", 50), mouse(1, "up", 90)]
+    scroll = MacroEvent(timestamp=2, event_type="mouse_scroll", target=TARGET, rel_x=5, rel_y=5, scroll_dy=-3)
+    ghost.load([*drag, scroll])
+    ghost.ask("edit", row=0, button="right", held=2, to_x=190, x=20)
+    down, move, up, after = ghost.macro.events
+    assert (down.rel_x, up.rel_x, down.button, up.button) == (20, 190, "right", "right")
+    assert down.rel_x < move.rel_x < up.rel_x
+    assert (move.timestamp, up.timestamp, after.timestamp) == (1, 2, 3)  # the pause after it stays 1 s
+    ghost.ask("edit", row=2, scroll=5)
+    assert ghost.steps.rows[-1][3] == "Scroll Up" and ghost.macro.events[-1].scroll_dy == 5
+    ghost.ask("undo")
+    ghost.ask("undo")
+    assert ghost.macro.events == [*drag, scroll]
+
+
+def test_copied_steps_go_in_between(ghost) -> None:
+    ghost.load(SHORTCUTS)
+    assert ghost.ask("paste") == {}
+    ghost.ask("copy", rows=[1])  # V: its Ctrl went down for C
+    assert ghost.last("state")["clip"] == 1
+    assert ghost.ask("paste", row=2) == {"rows": [3]}
+    assert labels(ghost) == ["Ctrl + C", "Ctrl + V", "A", "Ctrl + V"]
+    ghost.ask("undo")
+
+    ghost.ask("copy", rows=[2])
+    assert ghost.ask("paste", row=0) == {"rows": [2]}  # not while Ctrl is down: that would make it Ctrl + A
+    assert labels(ghost) == ["Ctrl + C", "Ctrl + V", "A", "A"]
+    assert [round(e.timestamp, 3) for e in ghost.macro.events[6:]] == [1, 1.1, 1.6, 1.7]  # same pauses, later
+    assert ghost.ask("paste", row=0, above=True) == {"rows": [0]}
+    assert labels(ghost)[:2] == ["A", "Ctrl + C"] and ghost.macro.events[0].timestamp == 0
+
+    ghost.ask("new", force=True)
+    ghost.ask("paste")  # into another macro
+    assert labels(ghost) == ["A"]
+
+
+def test_copying_steps_that_are_apart_keeps_their_own_pauses(ghost) -> None:
+    ghost.load(CLICKS)
+    ghost.ask("copy", rows=[0, 2])
+    ghost.ask("paste", row=2)
+    assert [round(e.timestamp, 3) for e in ghost.macro.events[5:]] == [2.3, 2.4, 3.4, 3.5]
+    assert [e.rel_x for e in ghost.macro.events[5:]] == [10, 10, 50, 50]
 
 
 # --- files -----------------------------------------------------------------

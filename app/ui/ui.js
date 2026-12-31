@@ -252,12 +252,67 @@ function drawPicked() {
   const quiet = state && (state.recording || state.playing);
   $("picked").hidden = !picked.size || quiet || !$("settings").hidden || $("list").hidden;
   $("hint").hidden = !$("picked").hidden || quiet || innerWidth < 860;
+  $("paste").hidden = quiet || !state || !state.clip;
+  $("paste").textContent = state && state.clip > 1 ? `Paste ${state.clip}` : "Paste";
   $("pickedText").textContent = `${picked.size} selected`;
   $("edit").hidden = picked.size !== 1;
 }
 
 function removePicked() {
   if (picked.size) ask("delete", { rows: [...picked] });
+}
+
+const MODIFIERS = ghost.mac ? { Ctrl: "Ctrl", Alt: "Option", Shift: "Shift", Win: "Cmd" } : { Ctrl: "Ctrl", Alt: "Alt", Shift: "Shift", Win: "Win" };
+const SIDES = { ShiftLeft: 0xa0, ShiftRight: 0xa1, ControlLeft: 0xa2, ControlRight: 0xa3, AltLeft: 0xa4, AltRight: 0xa5, MetaLeft: 0x5b, MetaRight: 0x5c };
+let listening = null; // the edit window waits for new keys: called with every key event
+
+/** The keys of a step: click the box and press the new ones, or switch Ctrl, Alt, Shift and Win by hand. */
+function keyEditor(now) {
+  const next = { vk: now.vk, modifiers: [...now.modifiers] };
+  const box = el("button", { type: "button", class: "key", onclick: () => listen(!listening) }, now.key);
+  const switches = Object.entries(MODIFIERS).map(([name, label]) => el("button", { type: "button", "aria-pressed": "false", onclick: (e) => {
+    const on = next.modifiers.includes(name);
+    next.modifiers = on ? next.modifiers.filter((m) => m !== name) : [...next.modifiers, name];
+    e.currentTarget.setAttribute("aria-pressed", String(!on));
+  } }, label));
+  let name = now.key;
+  const draw = () => {
+    box.textContent = listening ? "Press the keys…" : name;
+    box.classList.toggle("wait", Boolean(listening));
+    switches.forEach((b, i) => b.setAttribute("aria-pressed", String(next.modifiers.includes(Object.keys(MODIFIERS)[i]))));
+  };
+  async function take(vk, modifiers) {
+    listen(false);
+    const answer = await ask("key", { vk });
+    if (answer && answer.key) {
+      name = answer.key;
+      Object.assign(next, { vk, modifiers });
+    }
+    draw();
+  }
+  function listen(on) {
+    ask("listen", { on }); // so that F9 lands here instead of starting a recording
+    listening = on ? (event) => {
+      if (event.repeat) return;
+      const side = SIDES[event.code];
+      const held = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Win"].filter(Boolean);
+      if (event.type === "keydown" && !side) take(event.keyCode, held);
+      else if (event.type === "keyup" && side) take(side, held); // only Shift, say
+    } : null;
+    draw();
+  }
+  draw();
+  return { next, node: el("div", { class: "field" }, el("span", {}, "Keys (click the box, then press the new ones)"), el("div", { class: "keyedit" }, ...switches, box)) };
+}
+
+/** One choice of a few, inside a question. */
+function choiceEditor(label, options, value) {
+  const next = { value };
+  const buttons = options.map(([v, text]) => el("button", { type: "button", "aria-pressed": String(v === value), onclick: (e) => {
+    next.value = v;
+    buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
+  } }, text));
+  return { next, node: el("div", { class: "field" }, el("span", {}, label), el("div", { class: "seg" }, ...buttons)) };
 }
 
 async function editPicked() {
@@ -270,15 +325,81 @@ async function editPicked() {
     boxes[name] = el("input", { type: "number", min: "0", step, value: String(value) });
     return el("label", { class: "field" }, el("span", {}, label), boxes[name]);
   };
+  const has = (name) => now[name] !== undefined && now[name] !== null;
+  const pair = (...fields) => (fields.length === 1 ? fields[0] : el("div", { class: "pair" }, ...fields));
   const body = [];
-  if (now.wait !== null) body.push(field("wait", "Wait before this step (seconds)", now.wait, "any"));
-  if (now.x !== null) body.push(el("div", { class: "pair" }, field("x", "Across", now.x, "1"), field("y", "Down", now.y, "1")));
+  const keys = has("vk") ? keyEditor(now) : null;
+  const button = has("button") ? choiceEditor("Mouse button", [["left", "Left"], ["middle", "Middle"], ["right", "Right"]], now.button) : null;
+  const way = has("scroll") ? choiceEditor("Direction", [[1, "Up"], [-1, "Down"]], Math.sign(now.scroll)) : null;
+  for (const part of [keys, button, way]) if (part) body.push(part.node);
+  if (way) body.push(field("scroll", "Amount", Math.abs(now.scroll), "1"));
+  if (has("x")) body.push(pair(field("x", has("to_x") ? "From across" : "Across", now.x, "1"), field("y", has("to_y") ? "From down" : "Down", now.y, "1")));
+  if (has("to_x")) body.push(pair(field("to_x", "To across", now.to_x, "1"), field("to_y", "To down", now.to_y, "1")));
+  const times = [];
+  if (has("wait")) times.push(field("wait", "Wait before (seconds)", now.wait, "any"));
+  if (has("held")) times.push(field("held", "Hold for (seconds)", now.held, "any"));
+  if (times.length) body.push(pair(...times));
   if (!body.length) return tell("Nothing to change", "The first step always starts right away.");
-  if (await question(`Step ${i + 1} · ${rows[i][ACTION]}`, body, ["Cancel", "Save"]) !== "Save") return;
-  const number = (name) => (boxes[name] && boxes[name].value !== "" && boxes[name].validity.valid ? Number(boxes[name].value) : null);
+  const answer = await question(`Step ${i + 1} · ${rows[i][ACTION]}`, body, ["Cancel", "Save"]);
+  if (listening) { listening = null; ask("listen", { on: false }); }
+  if (answer !== "Save") return;
+  const change = { row: i };
+  for (const [name, box] of Object.entries(boxes)) if (box.value !== "" && box.validity.valid) change[name] = Number(box.value);
+  if (keys) Object.assign(change, { vk: keys.next.vk, modifiers: Object.keys(MODIFIERS).filter((m) => keys.next.modifiers.includes(m)) });
+  if (button) change.button = button.next.value;
+  if (way) change.scroll = (change.scroll || Math.abs(now.scroll)) * way.next.value;
   keepPicked = true;
-  await ask("edit", { row: i, wait: number("wait"), x: number("x"), y: number("y") });
+  await ask("edit", change);
   keepPicked = false;
+}
+
+const copyPicked = () => (picked.size ? ask("copy", { rows: [...picked] }) : null);
+async function cutPicked() {
+  if (!picked.size) return;
+  await copyPicked();
+  removePicked();
+}
+
+/** Below the last selected step, above the first one, or at the end. The new steps are then selected. */
+async function paste(above = false) {
+  if (!state || !state.clip) return;
+  const at = [...picked].sort((a, b) => a - b);
+  const answer = await ask("paste", at.length ? { row: above ? at[0] : at.at(-1), above } : {});
+  if (!answer || !answer.rows || !answer.rows.length) return;
+  picked = new Set(answer.rows);
+  anchor = cursor = answer.rows[0];
+  reveal(answer.rows.at(-1));
+  reveal(answer.rows[0]);
+  drawRows();
+  drawPicked();
+  drawTape();
+  $("list").focus();
+}
+async function duplicatePicked() {
+  await copyPicked();
+  await paste();
+}
+
+function stepMenu(event) {
+  const hit = event.target.closest(".row");
+  event.preventDefault();
+  if (state.recording || state.playing || (!hit && !state.clip)) return;
+  if (hit && !picked.has(Number(hit.dataset.i))) choose(Number(hit.dataset.i));
+  const item = (text, shortcut, act, off = false) => el("button", { role: "menuitem", disabled: off, onclick: () => { $("pop").hidePopover(); act(); } },
+    text, shortcut ? el("kbd", {}, shortcut) : null);
+  const pop = $("pop");
+  if (pop.matches(":popover-open")) pop.hidePopover();
+  pop.className = "menu";
+  pop.replaceChildren(...(hit ? [
+    item("Edit", "Enter", editPicked, picked.size !== 1), el("hr"),
+    item("Copy", `${ctrlKey}C`, copyPicked), item("Cut", `${ctrlKey}X`, cutPicked), item("Duplicate", `${ctrlKey}D`, duplicatePicked), el("hr"),
+    item("Paste above", "", () => paste(true), !state.clip), item("Paste below", `${ctrlKey}V`, () => paste(), !state.clip), el("hr"),
+    item("Delete", "Del", removePicked),
+  ] : [item("Paste at the end", `${ctrlKey}V`, () => { picked.clear(); paste(); })]));
+  pop.showPopover();
+  const size = pop.getBoundingClientRect();
+  pop.style.left = `${Math.min(event.clientX, innerWidth - size.width - 8)}px`;
+  pop.style.top = `${Math.min(event.clientY, innerHeight - size.height - 8)}px`;
 }
 
 // ------------------------------------------------------------------ tape
@@ -617,6 +738,7 @@ const hints = { undo: ["Undo", "Z"], redo: ["Redo", "Y"], save: ["Save", "S"], n
   panel: ["Show or hide my macros"], pick: ["Click a window to choose it"], modeChip: ["How it plays"], speedChip: ["Speed"], repeatChip: ["How often it runs"],
   scopeTarget: ["Record only what you do in the chosen window"], scopeAll: ["Record what you do anywhere"],
   pathTool: ["Also record how the mouse moves"], countTool: ["Wait before playing"], naturalTool: ["Vary each pause a little"],
+  copy: ["Copy", "C"], paste: ["Put the copied steps below the selected one", "V"],
   hideTool: ["Hide Ghost while recording and playing"], doneTool: ["When playing is done"], topTool: ["Keep Ghost above other windows"] };
 for (const [id, [text, letter]] of Object.entries(hints)) {
   $(id).dataset.tip = text;
@@ -645,6 +767,7 @@ document.addEventListener("pointerleave", hint);
 const clicks = {
   new: () => { showSettings(false); ask("new"); }, save, undo: () => ask("undo"), redo: () => ask("redo"), openFile: () => ghost.do("openFile"),
   record: () => ask("record"), play: () => ask("play"), pick: () => ask("pick"), target: windowsPop, delete: removePicked, edit: editPicked,
+  copy: copyPicked, paste: () => paste(),
   openSettings: () => showSettings($("settings").hidden), closeSettings: () => showSettings(false),
   panel: () => { sideOpen = document.body.classList.contains("narrow"); fit(); },
   modeChip: () => openPop("modeChip", "", modePop), speedChip: () => openPop("speedChip", "", speedPop), repeatChip: () => openPop("repeatChip", "", repeatPop),
@@ -666,8 +789,18 @@ $("list").addEventListener("mousedown", (event) => {
   else if (event.button === 0 && event.offsetX < $("list").clientWidth) { picked.clear(); drawRows(); drawPicked(); }
 });
 $("list").addEventListener("dblclick", editPicked);
+$("list").addEventListener("contextmenu", stepMenu);
 addEventListener("resize", fit);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
+
+for (const type of ["keydown", "keyup"]) {
+  addEventListener(type, (event) => { // before anything else: Escape and Tab can be the new key too
+    if (!listening) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    listening(event);
+  }, true);
+}
 
 addEventListener("keydown", async (event) => {
   if (capturing) {
@@ -685,7 +818,8 @@ addEventListener("keydown", async (event) => {
   const act = ctrl && k === "z" ? (event.shiftKey ? clicks.redo : clicks.undo) : ctrl && k === "y" ? clicks.redo
     : ctrl && event.shiftKey && k === "s" ? () => ghost.do("saveAs") : ctrl && k === "s" ? save
     : ctrl && k === "n" ? clicks.new : ctrl && k === "o" ? clicks.openFile
-    : k === "escape" && !$("settings").hidden ? clicks.closeSettings : null;
+    : k === "escape" && !$("settings").hidden ? clicks.closeSettings
+    : ctrl && $("settings").hidden && !event.shiftKey ? { c: copyPicked, x: cutPicked, v: () => paste(), d: duplicatePicked }[k] || null : null;
   if (act) { event.preventDefault(); return act(); }
   if (document.activeElement !== $("list")) return;
   const page = Math.floor($("list").clientHeight / ROW) - 1;
