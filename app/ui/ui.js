@@ -114,6 +114,12 @@ function drawState() {
   $("modeChip").textContent = s.playback_mode === "background" ? "In background" : "Real mouse";
   $("speedChip").textContent = speedText(s.speed);
   $("repeatChip").textContent = s.run_limit_mode === "time" ? `For ${span(s.run_duration)}` : s.repeat_count === 0 ? "Until stopped" : state.runs;
+  tool("pathTool", s.record_mouse_moves);
+  tool("countTool", s.start_delay > 0, s.start_delay ? `Countdown ${s.start_delay} s` : "Countdown");
+  tool("naturalTool", s.humanize_pct > 0, s.humanize_pct ? `Natural: ${s.humanize_pct > 5 ? "strong" : "light"}` : "Natural timing");
+  tool("hideTool", s.minimize_on_record || s.minimize_on_play);
+  tool("doneTool", s.on_finish !== "none", { none: "When done", notify: "Notify", sound: "Sound" }[s.on_finish]);
+  tool("topTool", s.always_on_top);
   $("empty").hidden = state.steps > 0 || state.recording;
   $("list").hidden = !$("empty").hidden;
   drawUpdate();
@@ -129,6 +135,13 @@ function key(id, active, word, shortcut) {
   $(id).children[1].textContent = active ? "Stop" : word;
   $(id).dataset.tip = active ? "Stop" : word === "Play" ? "Play these steps" : "Record new steps";
   $(id).dataset.key = shortcut;
+}
+
+function tool(id, on, text) {
+  $(id).classList.toggle("on", on);
+  if (!$(id).hasAttribute("aria-haspopup")) $(id).setAttribute("aria-pressed", String(on));
+  if (text) $(id).lastElementChild.textContent = text;
+  $(id).setAttribute("aria-label", $(id).lastElementChild.textContent);
 }
 
 function span(seconds, plain = false) {
@@ -378,6 +391,12 @@ function fill(pop, ...children) {
   if (at >= 0) pop.querySelectorAll("button")[at]?.focus();
 }
 
+const CHOICES = {
+  start_delay: { title: "Countdown", help: "Time to switch to another app before it plays.", options: [[0, "Off"], [3, "3 s"], [5, "5 s"]] },
+  humanize_pct: { title: "Natural timing", help: "Varies each pause a little.", options: [[0, "Off"], [5, "Light"], [15, "Strong"]] },
+  on_finish: { title: "When it's done", help: "", options: [["none", "Nothing"], ["notify", "Notify"], ["sound", "Sound"]] },
+};
+
 const MODE_HELP = {
   background: "Plays inside the app on its own, so you can keep using your mouse and keyboard.",
   foreground: "Moves your real mouse and presses real keys. For apps that ignore background clicks.",
@@ -386,6 +405,12 @@ const MODE_HELP = {
 const modePop = () => fill($("pop"), el("h3", {}, "How should it play?"),
   seg([["background", "In background"], ["foreground", "Real mouse"]], state.settings.playback_mode, (v) => set({ playback_mode: v })),
   el("p", { class: "field hint" }, MODE_HELP[state.settings.playback_mode]));
+
+/** A small panel with one choice: the same setting as on the settings page. */
+const choicePop = (name) => () => {
+  const { title, help, options } = CHOICES[name];
+  fill($("pop"), el("h3", {}, title), seg(options, state.settings[name], (v) => set({ [name]: v })), help ? el("p", { class: "field hint" }, help) : null);
+};
 
 function speedPop() {
   const now = state.settings.speed;
@@ -465,11 +490,7 @@ function drawSettings() {
       option("How it plays", MODE_HELP[s.playback_mode],
         seg([["background", "In background"], ["foreground", "Real mouse"]], s.playback_mode, (v) => set({ playback_mode: v }))),
       sw("scale_coordinates", "Follow the window's size", "Clicks land on the same spot when the window is bigger or smaller than before."),
-      option("Countdown", "Time to switch to another app first.",
-        seg([[0, "Off"], [3, "3 s"], [5, "5 s"]], s.start_delay, (v) => set({ start_delay: v }))),
-      option("Natural timing", "Varies each pause a little.",
-        seg([[0, "Off"], [5, "Light"], [15, "Strong"]], s.humanize_pct, (v) => set({ humanize_pct: v }))),
-      option("When it's done", "", seg([["none", "Nothing"], ["notify", "Notify"], ["sound", "Sound"]], s.on_finish, (v) => set({ on_finish: v }))),
+      ...Object.entries(CHOICES).map(([name, c]) => option(c.title, c.help, seg(c.options, s[name], (v) => set({ [name]: v })))),
       sw("minimize_on_play", "Hide Ghost while playing")),
     el("section", {}, el("h2", {}, "Ghost"),
       option("Look", "", seg([["Dark", "Dark"], ["Light", "Light"], ["System", "Automatic"]], s.appearance_mode, (v) => set({ appearance_mode: v }))),
@@ -575,7 +596,9 @@ function drawUpdate() {
 // ------------------------------------------------------------------ hints: what a button does, and its shortcut
 const ctrlKey = ghost.mac ? "⌘" : "Ctrl + ";
 const hints = { undo: ["Undo", "Z"], redo: ["Redo", "Y"], save: ["Save", "S"], new: ["New macro", "N"], openFile: ["Open a file", "O"],
-  panel: ["Show or hide my macros"], pick: ["Click a window to choose it"], modeChip: ["How it plays"], speedChip: ["Speed"], repeatChip: ["How often it runs"] };
+  panel: ["Show or hide my macros"], pick: ["Click a window to choose it"], modeChip: ["How it plays"], speedChip: ["Speed"], repeatChip: ["How often it runs"],
+  pathTool: ["Also record how the mouse moves"], countTool: ["Wait before playing"], naturalTool: ["Vary each pause a little"],
+  hideTool: ["Hide Ghost while recording and playing"], doneTool: ["When playing is done"], topTool: ["Keep Ghost above other windows"] };
 for (const [id, [text, letter]] of Object.entries(hints)) {
   $(id).dataset.tip = text;
   if (letter) $(id).dataset.key = ctrlKey + letter;
@@ -606,6 +629,11 @@ const clicks = {
   openSettings: () => showSettings($("settings").hidden), closeSettings: () => showSettings(false),
   panel: () => { sideOpen = document.body.classList.contains("narrow"); fit(); },
   modeChip: () => openPop("modeChip", "", modePop), speedChip: () => openPop("speedChip", "", speedPop), repeatChip: () => openPop("repeatChip", "", repeatPop),
+  pathTool: () => set({ record_mouse_moves: !state.settings.record_mouse_moves }),
+  topTool: () => set({ always_on_top: !state.settings.always_on_top }),
+  hideTool: () => { const on = !(state.settings.minimize_on_record || state.settings.minimize_on_play); set({ minimize_on_record: on, minimize_on_play: on }); },
+  countTool: () => openPop("countTool", "", choicePop("start_delay")), naturalTool: () => openPop("naturalTool", "", choicePop("humanize_pct")),
+  doneTool: () => openPop("doneTool", "", choicePop("on_finish")),
   updateNow: () => ask("update"), updateSkip: () => ask("skip_update"), updateNotes: () => ghost.do("openPage", state.update.page),
 };
 for (const [id, act] of Object.entries(clicks)) $(id).addEventListener("click", () => act());

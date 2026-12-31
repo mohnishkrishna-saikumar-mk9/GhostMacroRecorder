@@ -101,8 +101,14 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 #picked span { margin-right: 6px; }
 
 /* deck */
-.deck { flex: none; margin: 4px 20px 6px; border-radius: 16px; background: var(--card); overflow: hidden; }
+.deck { container-type: inline-size; flex: none; margin: 4px 20px 6px; border-radius: 16px; background: var(--card); overflow: hidden; }
 .controls { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; }
+.tools { display: flex; gap: 6px; padding: 0 16px 14px; }
+.tools button { flex: 1 1 auto; height: 34px; padding: 0 10px; color: var(--soft); background: color-mix(in srgb, var(--lift) 55%, transparent); }
+.tools button:hover { color: var(--text); background: var(--lift); }
+.tools button.on { color: var(--text); background: color-mix(in srgb, var(--amber) 18%, var(--card)); }
+.tools button.on svg { color: var(--amber); }
+.light .tools button.on svg { color: #9a5b00; }
 #tape { display: block; width: 100%; background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
 .round { height: 40px; min-width: 104px; padding: 0 18px 0 16px; border-radius: 10px; font-size: 14px; }
 .round i { width: 12px; height: 12px; background: var(--hue); transition: border-radius .15s; }
@@ -181,6 +187,8 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--rec) 28%, transparent); } }
 @media (max-width: 900px) { #modeChip { display: none; } }
+@container (max-width: 800px) { .tools button { font-size: 12px; gap: 6px; padding: 0 6px; } .tools svg { width: 16px; height: 16px; } }
+@container (max-width: 700px) { .tools button { flex: 1 1 30%; } .tools { flex-wrap: wrap; } }
 #tip { position: fixed; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 8px; background: var(--text); color: var(--bg);
   font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; }
 #tip kbd { background: color-mix(in srgb, var(--bg) 16%, transparent); color: inherit; padding: 4px 6px; }
