@@ -23,7 +23,6 @@ const [made] = await packager({
   appCategoryType: "public.app-category.utilities",
   icon: mac ? path.join(dist, "app.icns") : path.join(root, "assets", "app.ico"),
   win32metadata: { CompanyName: "Ghost Macro Recorder", FileDescription: "Ghost Macro Recorder" },
-  extraResource: [path.join(dist, "engine")],
   ignore: [/^\/node_modules($|\/)/, /^\/pack\.mjs$/, /^\/package-lock\.json$/],
 });
 
@@ -31,6 +30,8 @@ const from = mac ? path.join(made, "Ghost Macro Recorder.app") : made;
 const to = path.join(dist, mac ? "Ghost Macro Recorder.app" : "GhostMacroRecorder");
 fs.rmSync(to, { recursive: true, force: true });
 fs.renameSync(from, to);
+// Not with the packager's extraResource: that turns the links inside the Mac engine into links to this computer
+fs.cpSync(path.join(dist, "engine"), path.join(to, mac ? "Contents/Resources/engine" : "resources/engine"), { recursive: true, verbatimSymlinks: true });
 if (!mac) {
   // Ghost is in English only: leave out the browser's other languages (about 40 MB)
   const locales = path.join(to, "locales");
