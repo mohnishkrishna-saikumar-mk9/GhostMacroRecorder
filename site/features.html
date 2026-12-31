@@ -49,27 +49,27 @@
   <div class="wrap">
     <div class="feature">
       <div>
-        <h2>Record and play like a tape deck</h2>
-        <p>Big record, play and stop buttons and a running timecode. The live tape draws every click, key, scroll and mouse move as a coloured tick, and a playhead sweeps across it while a macro plays.</p>
-        <ul class="ticks"><li>Amber ticks are clicks, cyan keys, violet scrolls, grey mouse moves</li><li><kbd data-mac="⌃⌥R">F9</kbd> records, <kbd data-mac="⌃⌥P">F10</kbd> plays, <kbd data-mac="⌃⌥S">F12</kbd> stops everything</li><li>The timecode follows playback step by step</li></ul>
+        <h2>Record, play and watch it run</h2>
+        <p>Record and play sit at the top beside a timer. The timeline draws every click, key, scroll and mouse move as a coloured mark, and a playhead moves across it while a macro plays.</p>
+        <ul class="ticks"><li>Amber marks are clicks, blue keys, violet scrolls</li><li><kbd data-mac="⌃⌥R">F9</kbd> records, <kbd data-mac="⌃⌥P">F10</kbd> plays, <kbd data-mac="⌃⌥S">F12</kbd> stops everything</li><li>The settings you use most are one click away</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:1245px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/deck.png" alt="Record, play and stop buttons beside the timecode and the live tape" width="1243" height="170" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:1020px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/deck.png" alt="A macro playing: the stop button, the timer, the quick settings and the timeline" width="1018" height="198" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature feature--flip">
       <div>
         <h2>Point it at the app you want</h2>
         <p>Search the list of open windows, press Pick window and click on the app, or press <kbd data-mac="⌃">Ctrl</kbd> <kbd data-mac="⌥">Alt</kbd> <kbd>T</kbd> while you are in it.</p>
-        <ul class="ticks"><li>This window only: clicks in other apps are left out</li><li>Every window: each step remembers which app it happened in</li><li>The chosen app stays in the list even if you minimise it</li></ul>
+        <ul class="ticks"><li>That window: clicks in other apps are left out</li><li>Every window: each step remembers which app it happened in</li><li>The chosen app stays in the list even if you minimise it</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:535px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/picker.png" alt="The window picker listing open apps with Notepad chosen" width="533" height="361" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:422px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/picker.png" alt="The window list with every window chosen" width="420" height="386" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature">
       <div>
         <h2>See and edit every step</h2>
-        <p>Each recorded step is listed with its time, action, window and details, colour-coded like the tape. Remove what you don't need before you play.</p>
-        <ul class="ticks"><li>Combos such as <kbd>Ctrl</kbd> <kbd>C</kbd> or <kbd>Shift</kbd> <kbd>W</kbd> are one step, and play back together</li><li>Delete selected steps or trim every mouse move in one click</li><li>New, Open and Save macros as .json files</li><li>Ghost asks before throwing away unsaved work</li></ul>
+        <p>Each step is listed with its action, window, wait and time. Double-click one to change its keys, mouse button, position, wait or hold time.</p>
+        <ul class="ticks"><li>Combos such as <kbd>Ctrl</kbd> <kbd>C</kbd> or <kbd>Shift</kbd> <kbd>W</kbd> are one step, and play back together</li><li>Copy, cut, duplicate and paste steps, also into another macro</li><li>Undo and redo every change</li><li>Ghost asks before throwing away unsaved work</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:831px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/steps.png" alt="The step list of a recorded macro, each step tagged with notepad.exe" width="829" height="290" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:846px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/steps.png" alt="The step table with the right-click menu open: edit, copy, cut, duplicate, paste and delete" width="844" height="430" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature feature--flip">
       <div>
@@ -77,15 +77,15 @@
         <p>Loop a macro a fixed number of times, forever, or for an exact length of time. A live estimate shows how many loops and steps will fit.</p>
         <ul class="ticks"><li>Times: 3, 10, or 0 for forever</li><li>Run for: 1:00, 90s, 5m or 1h</li><li>Wait between runs, and a notification or sound when it is done</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:382px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_repeat.png" alt="Repeat settings set to run for one minute, with the loop estimate" width="380" height="405" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:322px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_repeat.png" alt="Repeat settings: a number of times or a set time, and the pause between runs" width="320" height="206" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature">
       <div>
         <h2>Play it your way</h2>
-        <p>Background mode plays inside the target window on its own. Foreground mode uses the real mouse for apps that ignore background input.</p>
-        <ul class="ticks"><li>Speed from 0.25× to 5×, in steps of 0.05</li><li>A 3 or 5 second countdown before playing</li><li>Humanize: light or strong random variation per pause</li></ul>
+        <p>In background, Ghost plays inside the chosen window on its own. Real mouse moves your mouse and keys, for apps that ignore background input.</p>
+        <ul class="ticks"><li>Speed from 0.25× to 5×, in steps of 0.05</li><li>A 3 or 5 second countdown before playing</li><li>Natural timing: light or strong random variation per pause</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:412px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_play.png" alt="Playback settings: engine, speed, countdown and humanize" width="410" height="405" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:694px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_play.png" alt="Playing settings: how it plays, countdown, natural timing and what happens when it is done" width="692" height="476" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature feature--flip">
       <div>
@@ -93,15 +93,15 @@
         <p>Record, play, stop and target with a key press, even while Ghost is hidden. Click a box and press any key or combo to change it.</p>
         <ul class="ticks"><li>Each key shows active, or taken by another program</li><li>A taken key offers a free replacement in one click</li><li>Letters need <kbd>Ctrl</kbd> or <kbd data-mac="Option">Alt</kbd> so you can still type them</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:382px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_keys.png" alt="Hotkey settings with four active shortcuts" width="380" height="405" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:694px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_keys.png" alt="Hotkey settings with four active shortcuts" width="692" height="303" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature">
       <div>
         <h2>Record exactly what you need</h2>
-        <p>Choose what goes on the tape and how Ghost behaves while it records and plays.</p>
-        <ul class="ticks"><li>Record mouse movement for hover menus and drawing</li><li>Keep clicks on target when the window is resized</li><li>Hide Ghost while recording or playing</li></ul>
+        <p>Choose what is recorded and how Ghost behaves while it records and plays.</p>
+        <ul class="ticks"><li>Record mouse movement for hover menus and drawing</li><li>Remove every recorded mouse movement in one click</li><li>Hide Ghost while recording or playing</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:382px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_record.png" alt="Record settings: mouse movement, resize scaling and hiding the app" width="380" height="405" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:694px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_record.png" alt="Recording settings: where to record from, mouse movement and hiding Ghost" width="692" height="327" loading="lazy" decoding="async"></div></div>
     </div>
     <div class="feature feature--flip">
       <div>
@@ -109,7 +109,7 @@
         <p>Ghost sits in the Windows tray or the Mac menu bar, opens when you sign in if you like, and keeps one copy running so hotkeys never clash.</p>
         <ul class="ticks"><li>Light, dark or system theme</li><li>Keep running when closed, open at sign-in</li><li>Always on top, and one click to your macros folder</li></ul>
       </div>
-      <div class="feature__media"><div class="window" style="max-width:382px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_app.png" alt="App settings: theme, tray, start with Windows and always on top" width="380" height="405" loading="lazy" decoding="async"></div></div>
+      <div class="feature__media"><div class="window" style="max-width:694px"><div class="window__bar"><i></i><i></i><i></i><span>Ghost Macro Recorder</span></div><img src="img/tab_app.png" alt="App settings: theme, tray, start with Windows and always on top" width="692" height="479" loading="lazy" decoding="async"></div></div>
     </div>
   </div>
 </section>
@@ -118,15 +118,14 @@
   <div class="wrap">
     <div class="section-head"><h2>All settings at a glance</h2><p>Every option in the Settings panel and what it is for.</p></div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Tab</th><th>Setting</th><th>What it does</th></tr></thead>
+      <thead><tr><th>Where</th><th>Setting</th><th>What it does</th></tr></thead>
       <tbody>
-        <tr><td>Play</td><td>Background / Foreground</td><td>Background sends input to the window; Foreground moves the real mouse and keys.</td></tr>
-        <tr><td>Play</td><td>Speed, countdown, humanize</td><td>0.25× to 5×; 3 or 5 s before starting; random variation in pauses.</td></tr>
-        <tr><td>Repeat</td><td>Repeat count / Run for time</td><td>A number of runs (0 = forever) or a duration such as 1:00 or 5m.</td></tr>
-        <tr><td>Repeat</td><td>Wait between, when it's done</td><td>Pause after each run; notification or sound at the end.</td></tr>
-        <tr><td>Record</td><td>Mouse movement, resize, hide</td><td>Path recording, scaling for resized windows, hiding Ghost while busy.</td></tr>
-        <tr><td>Keys</td><td>Four global hotkeys</td><td>Record/stop, play/stop, stop everything, target current app.</td></tr>
-        <tr><td>App</td><td>Theme, tray, startup, on top</td><td>How Ghost looks and where it lives on your computer.</td></tr>
+        <tr><td>Shortcuts</td><td>Record, play, stop, target</td><td>Four keys that work anywhere. Click one and press a new key or combo.</td></tr>
+        <tr><td>Recording</td><td>Record from, mouse movement, hide</td><td>One window or every window; the path of the mouse; hide Ghost while recording.</td></tr>
+        <tr><td>Playing</td><td>In background / Real mouse</td><td>In background sends input to the window; Real mouse moves your mouse and keys.</td></tr>
+        <tr><td>Playing</td><td>Window size, countdown, natural timing</td><td>Clicks follow a resized window; 3 or 5 s before starting; random variation in pauses.</td></tr>
+        <tr><td>Beside Play</td><td>Speed and repeat</td><td>0.25× to 5×; a number of runs (0 = no end) or a time such as 5m, with a pause between runs.</td></tr>
+        <tr><td>Ghost</td><td>Look, tray, startup, on top, updates</td><td>How Ghost looks and where it lives on your computer.</td></tr>
       </tbody>
     </table></div>
   </div>
@@ -138,7 +137,7 @@
       <img src="img/icon-512.png" alt="" width="96" height="96">
       <div>
         <h2>Get Ghost Macro Recorder</h2>
-        <p>Version <span data-rel="version">1.2.2</span> · Windows 10 and 11, macOS 12 and newer · free, no account</p>
+        <p>Version <span data-rel="version">1.3.0</span> · Windows 10 and 11, macOS 12 and newer · free, no account</p>
       </div>
       <div><a class="btn btn--primary" href="releases.html#download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>Download app</a><p class="btn-note"><a href="help.html#smart-app-control" data-mac-href="help.html#mac">Blocked? Here's why</a></p></div>
     </div>

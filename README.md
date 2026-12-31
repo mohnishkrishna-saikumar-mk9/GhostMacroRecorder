@@ -145,7 +145,7 @@ No Python, Node.js or anything else needs to be installed separately.
 ## 🔒 Privacy
 
 Ghost Macro Recorder has **no analytics or telemetry**. Its only network request is an optional update check:
-about once a day it asks GitHub which version is newest (nothing about you or your macros is sent), and you
+when it opens, and every few hours, it asks GitHub which version is newest (nothing about you or your macros is sent), and you
 can switch it off in *Settings*. It only listens to
 input **while you are recording**, and only writes macro files when you save them.
 
