@@ -89,15 +89,22 @@
     <button id="pick"><svg><use href="#i-aim"/></svg><span>Pick window</span></button>
   </section>
 
-  <section id="list" class="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Steps">
-    <div id="rows"></div>
+  <section class="table">
+    <div class="head cols" id="head" aria-hidden="true"><span class="n">#</span><span></span><span>Action</span><span>Details</span><span>Window</span><span class="t">Wait</span><span class="t">Time</span></div>
+    <div id="list" class="list" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Steps">
+      <div id="rows"></div>
+    </div>
+    <div id="empty">
+      <img src="../img/ghost.png" alt="">
+      <h2>Show Ghost once. It does the rest.</h2>
+      <p>Press Record and do the job as you normally would. Then press Play, and keep using your computer.</p>
+    </div>
+    <div class="totals" id="totals">
+      <span id="counts"></span>
+      <span id="hint">Double-click a step to change it</span>
+      <div id="picked" hidden><span id="pickedText"></span><button id="edit">Edit</button><button id="delete">Delete</button></div>
+    </div>
   </section>
-  <section id="empty">
-    <img src="../img/ghost.png" alt="">
-    <h2>Show Ghost once. It does the rest.</h2>
-    <p>Press Record and do the job as you normally would. Then press Play, and keep using your computer.</p>
-  </section>
-  <div id="picked" hidden><span id="pickedText"></span><button id="edit">Edit</button><button id="delete">Delete</button></div>
 </main>
 
 <main id="settings" hidden>

@@ -119,7 +119,7 @@ const colours = () => (nativeTheme.shouldUseDarkColors ? { bg: "#0d0e12", text: 
 function createWindow() {
   const { bg, text } = colours();
   win = new BrowserWindow({
-    width: 1120, height: 760, minWidth: 760, minHeight: 540, show: false, title: NAME, backgroundColor: bg,
+    width: 1120, height: 760, minWidth: 760, minHeight: 620, show: false, title: NAME, backgroundColor: bg,
     icon: IS_MAC ? undefined : image("app.ico"),
     titleBarStyle: "hidden", titleBarOverlay: IS_MAC ? undefined : { color: "#00000000", symbolColor: text, height: 44 },
     trafficLightPosition: { x: 16, y: 15 },

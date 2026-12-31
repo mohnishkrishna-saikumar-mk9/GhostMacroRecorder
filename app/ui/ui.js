@@ -64,6 +64,7 @@ ghost.on((event, data) => {
       keepPicked = false;
     }
     drawRows();
+    drawCounts();
     if (state && state.recording) $("list").scrollTop = $("list").scrollHeight;
     drawTape();
   } else if (event === "progress") {
@@ -127,7 +128,7 @@ function drawState() {
   tool("doneTool", s.on_finish !== "none", { none: "When done", notify: "Notify", sound: "Sound" }[s.on_finish]);
   tool("topTool", s.always_on_top);
   $("empty").hidden = state.steps > 0 || state.recording;
-  $("list").hidden = !$("empty").hidden;
+  $("list").hidden = $("head").hidden = $("totals").hidden = !$("empty").hidden;
   drawUpdate();
   drawNow();
   drawTape();
@@ -188,6 +189,15 @@ function drawRows() {
   $("rows").replaceChildren(...shown);
 }
 
+/** The bottom line of the table: "8 steps: 5 clicks, 3 keys". */
+function drawCounts() {
+  const n = { click: 0, key: 0, scroll: 0, move: 0 };
+  for (const r of rows) n[r[LANE]]++;
+  const word = (count, name) => `${count.toLocaleString("en-US")} ${name}${count === 1 ? "" : "s"}`;
+  const kinds = [[n.click, "click"], [n.key, "key"], [n.scroll, "scroll"], [n.move, "movement"]].filter(([count]) => count);
+  $("counts").textContent = `${word(rows.length, "step")}${kinds.length > 1 ? `: ${kinds.map(([c, name]) => word(c, name)).join(", ")}` : ""}`;
+}
+
 function row(i) {
   const r = rows[i];
   const details = el("div", { class: "d" });
@@ -195,13 +205,14 @@ function row(i) {
   if (r[LANE] === "key") details.append(...main.split(" + ").map((k) => el("kbd", {}, k)));
   else details.append(main);
   if (note) details.append(el("span", {}, ` ${note}`));
-  const node = el("div", { class: `row ${r[LANE]}${picked.has(i) ? " sel" : ""}${i === playing.row ? " on" : ""}`, role: "option",
+  const before = i ? r[TIME] - rows[i - 1][TIME] - rows[i - 1][LENGTH] : 0;
+  const node = el("div", { class: `row cols ${r[LANE]}${picked.has(i) ? " sel" : ""}${i === playing.row ? " on" : ""}`, role: "option",
     "aria-selected": String(picked.has(i)) },
     el("span", { class: "n" }, String(i + 1)),
     el("span", { class: "ico" }, icon(r[ACTION].endsWith("Drag") ? "drag" : r[LANE])),
     el("span", { class: "a" }, r[ACTION].toLowerCase().replace(/^./, (c) => c.toUpperCase())), details,
     el("span", { class: "w", title: r[WINDOW] }, r[WINDOW]),
-    el("span", { class: "t" }, clock(r[TIME])));
+    el("span", { class: "t" }, before >= 0.005 ? `${before.toFixed(2)} s` : ""), el("span", { class: "t" }, clock(r[TIME])));
   node.style.top = `${i * ROW}px`;
   node.dataset.i = i;
   return node;
@@ -240,6 +251,7 @@ function choose(i, event = {}) {
 function drawPicked() {
   const quiet = state && (state.recording || state.playing);
   $("picked").hidden = !picked.size || quiet || !$("settings").hidden || $("list").hidden;
+  $("hint").hidden = !$("picked").hidden || quiet || innerWidth < 860;
   $("pickedText").textContent = `${picked.size} selected`;
   $("edit").hidden = picked.size !== 1;
 }

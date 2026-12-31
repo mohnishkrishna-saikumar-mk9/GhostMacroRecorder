@@ -79,10 +79,19 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 #pick:hover { background: var(--lift); }
 #pick.on { color: var(--amber); }
 
-.list { flex: 1; min-height: 0; overflow: auto; margin: 0 12px 8px; padding: 0 8px; border-radius: 12px; outline-offset: -2px; }
+.table { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 20px 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  background: color-mix(in srgb, var(--card) 45%, var(--bg)); }
+.cols { display: grid; align-items: center; gap: 12px; padding: 0 14px 0 0; grid-template-columns: 38px 26px 104px minmax(185px, 3fr) minmax(0, 4fr) 56px 56px; }
+.head { flex: none; height: 34px; margin-right: 12px; color: var(--soft); font-size: 12px; font-weight: 600; }
+.head .n, .head .t { text-align: right; }
+/* The row lines go on to the bottom, also below the last step */
+.list { flex: 1; min-height: 0; overflow-y: scroll; outline-offset: -2px; border-top: 1px solid var(--line);
+  background: repeating-linear-gradient(transparent 0 39px, color-mix(in srgb, var(--line) 60%, transparent) 39px 40px) local; }
 #rows { position: relative; }
-.row { position: absolute; left: 0; right: 0; height: 40px; display: grid; align-items: center; gap: 12px; padding: 0 12px 0 0; border-radius: 10px;
-  grid-template-columns: 34px 26px 108px minmax(150px, 2fr) minmax(0, 3fr) 56px; }
+.row { position: absolute; left: 0; right: 0; height: 39px; }
+.totals { flex: none; display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 6px 0 14px; border-top: 1px solid var(--line); background: var(--card); color: var(--soft); font-size: 13px; }
+#counts { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hint { padding-right: 8px; color: var(--faint); }
 .row:hover { background: var(--card); }
 .row.sel { background: color-mix(in srgb, var(--amber) 15%, transparent); }
 .row.on { background: color-mix(in srgb, var(--go) 20%, transparent); }
@@ -99,8 +108,8 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 #empty img { width: 76px; height: 76px; border-radius: 20px; margin-bottom: 8px; }
 #empty h2 { font: 650 24px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
 #empty p { max-width: 46ch; color: var(--soft); }
-#picked { position: absolute; right: 24px; bottom: 20px; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 14px; border-radius: 12px;
-  background: var(--card); box-shadow: var(--shade); font-weight: 600; font-size: 13px; animation: rise .16s ease-out; }
+#picked { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; }
+#picked button { height: 30px; }
 #picked span { margin-right: 6px; }
 
 /* deck */
