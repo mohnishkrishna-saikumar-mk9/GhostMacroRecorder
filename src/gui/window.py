@@ -1,7 +1,7 @@
 """Main window of Ghost Macro Recorder (Qt).
 
-A studio "tape deck": round REC / PLAY / STOP keys, a timecode readout and a multi-lane
-tape that shows every click, key, scroll and move. The engine (recorder, player, hotkeys,
+A small studio: saved macros on the left, the steps in the middle, settings on the right and
+a "tape deck" along the bottom (REC / PLAY / STOP, a timecode and the tape of every input). The engine (recorder, player, hotkeys,
 models, updater) is shared with the rest of the app; this module is only the interface.
 """
 
@@ -26,6 +26,7 @@ from src import autostart, updater
 from src.app_paths import APP_NAME, APP_TAGLINE, APP_VERSION, get_macros_dir, get_resource_path, get_settings_path, get_user_data_dir
 from src.backend import IS_MAC, get_foreground_root_window, get_window_target, list_visible_windows
 from src.gui import native
+from src.gui.studio import MacroLibrary, StepDelegate, StepDialog, divider
 from src.gui.theme import LANES, LANE_OF, Theme, stylesheet
 from src.gui.tray import QtTray
 from src.gui.widgets import (
@@ -35,7 +36,7 @@ from src.hotkeys import GlobalHotkeyManager, canonical_hotkey, display_hotkey
 from src.models import AppSettings, Macro, MacroEvent, WindowTarget
 from src.player import MacroPlayer
 from src.recorder import MacroRecorder
-from src.steps import remove_steps
+from src.steps import edit_step, remove_steps, wait_before
 
 if IS_MAC:
     from src import mac_backend
@@ -211,6 +212,9 @@ class MainWindow(QMainWindow):
         self._picking = 0
         self._is_closing = False
         self._live_events: list[MacroEvent] = []
+        self._undo: list[list[MacroEvent]] = []
+        self._redo: list[list[MacroEvent]] = []
+        self._sidebar_open: Optional[bool] = None  # None = whatever fits
         self._record_started_at: Optional[float] = None
         self._play_ev_idx = 0
         self._play_started_at: Optional[float] = None
@@ -263,13 +267,15 @@ class MainWindow(QMainWindow):
         self.tray = QtTray(self, self.show_from_tray, self.toggle_record, self.toggle_play, self.request_exit)
 
         screen = QApplication.primaryScreen().availableGeometry()
-        w, h = min(1180, int(screen.width() * 0.92)), min(780, int(screen.height() * 0.88))
+        w, h = min(1320, int(screen.width() * 0.92)), min(840, int(screen.height() * 0.88))
         self.resize(w, h)
         self.move(screen.x() + (screen.width() - w) // 2, screen.y() + (screen.height() - h) // 3)
         self.setMinimumSize(1000, 620)
 
         self.refresh_windows()
         self._rebuild_steps()
+        self._set_dirty(False)
+        self.library.refresh(MACROS_DIR, None)
         self._set_status("Idle — ready to record", "info")
         self.hotkeys.set_hotkeys(self.settings.hotkey_record, self.settings.hotkey_play,
                                  self.settings.hotkey_stop, self.settings.hotkey_target)
@@ -292,11 +298,15 @@ class MainWindow(QMainWindow):
         root = QWidget()
         root.setObjectName("root")
         self.setCentralWidget(root)
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(20, 14, 20, 10)
-        outer.setSpacing(12)
-        outer.addLayout(self._build_header())
-        outer.addWidget(self._build_deck())
+        outer = QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_sidebar())
+        main = QVBoxLayout()
+        main.setContentsMargins(18, 14, 18, 16)
+        main.setSpacing(12)
+        main.addLayout(self._build_header())
+        main.addWidget(self._build_update_bar())
         lower = QHBoxLayout()
         lower.setSpacing(12)
         left = QVBoxLayout()
@@ -305,12 +315,23 @@ class MainWindow(QMainWindow):
         left.addWidget(self._build_steps(), 1)
         lower.addLayout(left, 1)
         lower.addWidget(self._build_right())
-        outer.addLayout(lower, 1)
-        outer.addLayout(self._build_footer())
+        main.addLayout(lower, 1)
+        main.addWidget(self._build_deck())
+        outer.addLayout(main, 1)
+        for keys, fn in ((QKeySequence.Undo, self.undo), (QKeySequence.Redo, self.redo),
+                         (QKeySequence.Save, self.save_macro), (QKeySequence("Ctrl+Shift+S"), self.save_macro_dialog),
+                         (QKeySequence.Open, self.load_macro_dialog), (QKeySequence.New, self.new_macro)):
+            QShortcut(keys, self).activated.connect(fn)
 
-    def _build_header(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(10)
+    def _build_sidebar(self) -> QFrame:
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(232)
+        lay = QVBoxLayout(self.sidebar)
+        lay.setContentsMargins(14, 16, 14, 14)
+        lay.setSpacing(12)
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
         logo = QLabel()
         src = get_resource_path("assets/icon_ui.png")
         if not src.exists():
@@ -318,20 +339,59 @@ class MainWindow(QMainWindow):
         pm = QPixmap(str(src))
         if not pm.isNull():
             dpr = self.devicePixelRatioF() or 1.0
-            pm = pm.scaled(int(40 * dpr), int(40 * dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            pm = pm.scaled(int(38 * dpr), int(38 * dpr), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             pm.setDevicePixelRatio(dpr)
             logo.setPixmap(pm)
-        logo.setFixedSize(40, 40)
-        row.addWidget(logo)
+        logo.setFixedSize(38, 38)
+        brand.addWidget(logo)
         words = QVBoxLayout()
         words.setSpacing(0)
         self.lbl_name = QLabel()
         self.lbl_name.setTextFormat(Qt.RichText)
         words.addWidget(self.lbl_name)
-        words.addWidget(label(APP_TAGLINE, "muted"))
-        row.addLayout(words)
-        row.addStretch(1)
+        version = label(f"Version {APP_VERSION}", "muted")
+        version.setStyleSheet("font-size: 10px;")
+        words.addWidget(version)
+        brand.addLayout(words, 1)
+        lay.addLayout(brand)
+        lay.addSpacing(4)
+        lay.addWidget(ghost_button("＋  New macro", self.new_macro))
+        lay.addSpacing(4)
+        lay.addWidget(eyebrow("my macros"))
+        self.library = MacroLibrary()
+        self.library.chosen.connect(lambda path: self.open_macro(Path(path)))
+        lay.addWidget(self.library, 1)
+        lay.addWidget(divider())
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        foot.addWidget(ghost_button("Open folder", self.open_macros_folder), 1)
+        self.btn_theme = ghost_button("", self._toggle_theme, 36)
+        self.btn_theme.setToolTip("Light or dark")
+        foot.addWidget(self.btn_theme)
+        about = ghost_button("?", self.show_about_dialog, 36)
+        about.setToolTip("About Ghost")
+        foot.addWidget(about)
+        lay.addLayout(foot)
+        return self.sidebar
 
+    def _build_header(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+
+        def tool(text: str, tip: str, fn, width: int = 0) -> QPushButton:
+            button = ghost_button(text, fn, width)
+            button.setToolTip(tip)
+            button.setAccessibleName(tip)
+            row.addWidget(button)
+            return button
+
+        tool("☰", "Show or hide my macros", self._toggle_sidebar, 36)
+        row.addSpacing(4)
+        self.lbl_macro = QLabel()
+        self.lbl_macro.setObjectName("macroname")
+        self.lbl_macro.setTextFormat(Qt.PlainText)
+        self.lbl_macro.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(self.lbl_macro, 1)
         pill = card("pill")
         pl = QHBoxLayout(pill)
         pl.setContentsMargins(12, 4, 14, 4)
@@ -342,28 +402,40 @@ class MainWindow(QMainWindow):
         pl.addWidget(self.lbl_led)
         pl.addWidget(self.lbl_status)
         row.addWidget(pill)
-        row.addSpacing(8)
-        for text, fn in (("＋ New", self.new_macro), ("Open", self.load_macro_dialog),
-                         ("Save", self.save_macro_dialog), ("Clear", self.clear_macro)):
-            row.addWidget(ghost_button(text, fn))
-        self.btn_theme = ghost_button("", self._toggle_theme, 36)
-        row.addWidget(self.btn_theme)
-        row.addWidget(ghost_button("?", self.show_about_dialog, 36))
+        row.addSpacing(4)
+        mod = "⌘" if IS_MAC else "Ctrl+"
+        self.btn_undo = tool("↶", f"Undo ({mod}Z)", self.undo, 36)
+        self.btn_redo = tool("↷", "Redo" if IS_MAC else "Redo (Ctrl+Y)", self.redo, 36)
+        for button in (self.btn_undo, self.btn_redo):
+            button.setStyleSheet("padding: 0 0 3px 0; font-size: 19px;")
+        tool("Open", f"Open a macro file ({mod}O)", self.load_macro_dialog)
+        self.btn_save = tool("Save", f"Save this macro ({mod}S)", self.save_macro)
+        self.btn_save.setObjectName("accent")
         return row
+
+    def _toggle_sidebar(self) -> None:
+        self._sidebar_open = self.sidebar.isHidden()
+        self._fit_panels()
+
+    def _fit_panels(self) -> None:
+        """Wide: everything. Narrow: the saved macros make room, and take the settings' place when opened."""
+        wide = self.width() >= 1180
+        show = wide if self._sidebar_open is None else self._sidebar_open
+        self.sidebar.setVisible(show)
+        self.right.setVisible(wide or not show)
 
     def _paint_name(self) -> None:
         self.lbl_name.setText(
-            f'<span style="font-family:\'{Theme.display}\'; font-size:20px; font-weight:700;">'
+            f'<span style="font-family:\'{Theme.display}\'; font-size:14px; font-weight:700;">'
             f'Ghost Macro <span style="color:{Theme.c("accent")}">Recorder</span></span>'
-            f'<span style="color:{Theme.c("muted")}; font-size:11px;">&nbsp;&nbsp;v{APP_VERSION}</span>'
         )
         self.btn_theme.setText("☀" if Theme.dark else "☾")
 
     def _build_deck(self) -> QFrame:
         deck = card()
         lay = QHBoxLayout(deck)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(18)
+        lay.setContentsMargins(18, 12, 18, 12)
+        lay.setSpacing(16)
 
         def transport(colour, glyph, glyph_colour, caption, fn):
             col = QVBoxLayout()
@@ -390,6 +462,7 @@ class MainWindow(QMainWindow):
         self.btn_record.glyph_colour = "accent_text"
 
         readout = card("well")
+        readout.setMaximumWidth(250)
         rl = QVBoxLayout(readout)
         rl.setContentsMargins(16, 10, 16, 10)
         rl.setSpacing(0)
@@ -398,7 +471,7 @@ class MainWindow(QMainWindow):
         self.lbl_timecode.setObjectName("timecode")
         self.lbl_timecode.setMinimumWidth(220)
         rl.addWidget(self.lbl_timecode)
-        self.lbl_counts = QLabel("0 events · 0.00s")
+        self.lbl_counts = QLabel("0 steps · 0.00s")
         self.lbl_counts.setObjectName("mono")
         rl.addWidget(self.lbl_counts)
         lay.addWidget(readout, 0, Qt.AlignVCenter)
@@ -413,6 +486,8 @@ class MainWindow(QMainWindow):
         head.addWidget(self.lbl_tape_info)
         tape_col.addLayout(head)
         self.tape = TapeView(self._tape_state)
+        self.tape.clicked.connect(self._show_step_at)
+        self.tape.setToolTip("Click the tape to find that step")
         self.tape.setFixedHeight(104)
         tape_col.addWidget(self.tape)
         lay.addLayout(tape_col, 1)
@@ -455,15 +530,22 @@ class MainWindow(QMainWindow):
         head = QHBoxLayout()
         title = label("Steps", "title")
         head.addWidget(title)
-        hint = label("drag to select many · Del removes", "muted")
+        hint = label("double-click to edit", "muted")
         hint.setStyleSheet("font-size: 10px; padding-top: 3px;")
         head.addWidget(hint)
         head.addStretch(1)
         self.legend = QLabel()
         head.addWidget(self.legend)
         head.addSpacing(8)
-        head.addWidget(ghost_button("Trim moves", self.trim_mouse_moves))
-        head.addWidget(ghost_button("Delete", self.delete_selected))
+        self.btn_edit = ghost_button("Edit", self.edit_selected)
+        self.btn_edit.setToolTip("Change the pause before the selected step, or where it clicks")
+        head.addWidget(self.btn_edit)
+        trim = ghost_button("Trim moves", self.trim_mouse_moves)
+        trim.setToolTip("Remove every recorded mouse movement")
+        head.addWidget(trim)
+        delete = ghost_button("Delete", self.delete_selected)
+        delete.setToolTip("Remove the selected steps (Del)")
+        head.addWidget(delete)
         lay.addLayout(head)
 
         self.model = StepsModel(self)
@@ -471,27 +553,31 @@ class MainWindow(QMainWindow):
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setAlternatingRowColors(True)
+        self.table.setItemDelegate(StepDelegate(self.table))
+        self.table.doubleClicked.connect(lambda _i: self.edit_selected())
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
         self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         hh = self.table.horizontalHeader()
         hh.setHighlightSections(False)
         hh.setSectionResizeMode(QHeaderView.Interactive)
-        for col, width in enumerate((56, 86, 130, 220)):
+        for col, width in enumerate((52, 76, 140, 150, 220)):
             self.table.setColumnWidth(col, width)
-        hh.setStretchLastSection(True)
+        hh.moveSection(4, 3)  # what was done, then where
+        hh.setSectionResizeMode(4, QHeaderView.Stretch)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         for seq in (QKeySequence.Delete, QKeySequence(Qt.Key_Backspace)):
             sc = QShortcut(seq, self.table)
             sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(self.delete_selected)
 
         self.steps_stack = QStackedWidget()
-        empty = label("Nothing on the reel yet.\nPress ● REC (or your hotkey) and use your target app.", "muted")
+        empty = label("Nothing recorded yet\n\nPick the window you want to automate,\n"
+                      "press REC and do the job once.\nThen press PLAY and Ghost repeats it.", "muted")
         empty.setAlignment(Qt.AlignCenter)
         empty.setStyleSheet("font-size: 13px;")
         self.steps_stack.addWidget(empty)
@@ -508,7 +594,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- settings column
     def _build_right(self) -> QWidget:
         right = QWidget()
-        right.setFixedWidth(392)
+        right.setFixedWidth(372)
         col = QVBoxLayout(right)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(12)
@@ -595,6 +681,10 @@ class MainWindow(QMainWindow):
         self.lbl_engine_help = label("", "hint", wrap=True)
         self.lbl_engine_help.setStyleSheet("font-size: 11px;")
         lay.addWidget(self.lbl_engine_help)
+        note = label("Many Mac apps ignore background clicks. If yours does, use Foreground." if IS_MAC else
+                     "Apps run as Administrator need Ghost run as Administrator too.", "muted", wrap=True)
+        note.setStyleSheet("font-size: 10px;")
+        lay.addWidget(note)
         lay.addSpacing(10)
         row = QHBoxLayout()
         row.addWidget(label("Speed", "setting"))
@@ -637,8 +727,8 @@ class MainWindow(QMainWindow):
         for s in (self.seg_countdown, self.seg_humanize):
             s.setMinimumWidth(120)
             s.changed.connect(self._on_settings_changed)
-        extras.addWidget(self._mini_box("COUNTDOWN · time to switch apps", self.seg_countdown))
-        extras.addWidget(self._mini_box("HUMANIZE · natural timing", self.seg_humanize))
+        extras.addWidget(self._mini_box("COUNTDOWN · before play", self.seg_countdown))
+        extras.addWidget(self._mini_box("HUMANIZE · vary timing", self.seg_humanize))
         lay.addLayout(extras)
 
     def _page_repeat(self, lay: QVBoxLayout) -> None:
@@ -762,21 +852,14 @@ class MainWindow(QMainWindow):
         buttons.addStretch(1)
         lay.addLayout(buttons)
 
-    def _build_footer(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.lbl_footer = label("Many Mac apps ignore background clicks. If yours does, use Foreground mode." if IS_MAC else
-                                "Elevated targets need this app run as Administrator. "
-                                "Chromium/UWP apps may need Foreground mode.", "muted")
-        self.lbl_footer.setStyleSheet("font-size: 10px;")
-        row.addWidget(self.lbl_footer)
+    def _build_update_bar(self) -> QFrame:
         self.update_bar = card("updatebar")
         ul = QHBoxLayout(self.update_bar)
         ul.setContentsMargins(12, 4, 6, 4)
         ul.setSpacing(6)
         self.lbl_update = QLabel()
         self.lbl_update.setStyleSheet("font-weight: 700; font-size: 12px;")
-        ul.addWidget(self.lbl_update)
+        ul.addWidget(self.lbl_update, 1)
         self.btn_update = QPushButton("Update now")
         self.btn_update.setObjectName("accent")
         self.btn_update.setCursor(Qt.PointingHandCursor)
@@ -786,18 +869,7 @@ class MainWindow(QMainWindow):
         self.btn_skip = ghost_button("Skip", self._skip_update)
         ul.addWidget(self.btn_skip)
         self.update_bar.hide()
-        row.addWidget(self.update_bar)
-        row.addStretch(1)
-        self.footer_caps: list[tuple[QLabel, str]] = []
-        for attr, word in (("hotkey_record", "rec"), ("hotkey_play", "play"), ("hotkey_stop", "panic")):
-            kc = keycap()
-            row.addWidget(kc)
-            w = label(word, "muted")
-            w.setStyleSheet("font-size: 10px;")
-            row.addWidget(w)
-            row.addSpacing(6)
-            self.footer_caps.append((kc, attr))
-        return row
+        return self.update_bar
 
     # ================================================================== settings <-> UI
     def _load_settings_into_ui(self) -> None:
@@ -893,8 +965,6 @@ class MainWindow(QMainWindow):
         self.cap_record.setText(display_hotkey(self.settings.hotkey_record))
         self.cap_play.setText(display_hotkey(self.settings.hotkey_play))
         self.cap_stop.setText(display_hotkey(self.settings.hotkey_stop))
-        for kc, attr in self.footer_caps:
-            kc.setText(display_hotkey(getattr(self.settings, attr)))
 
     @property
     def _selected_target(self) -> Optional[WindowTarget]:
@@ -929,12 +999,21 @@ class MainWindow(QMainWindow):
         if events and self._dirty and self._macro_file:
             name += "  •  unsaved changes"
         v["macro"].setText(name)
+        self._macro_title = (self._macro_file.stem if self._macro_file else "Untitled macro") + ("  •" if self._dirty else "")
+        self._elide_title()
+        self.btn_undo.setEnabled(bool(self._undo))
+        self.btn_redo.setEnabled(bool(self._redo))
         v["steps"].setText(f"{self.model.rowCount():,} steps · {fmt_duration(self.macro.duration)} long" if events else "—")
         t = self._selected_target
         v["target"].setText(self._targets_name() if t else "Any app you click")
         mode = "In the background" if self.settings.playback_mode == "background" else "With your real mouse & keys"
         v["engine"].setText(f"{mode} · {self.settings.speed:g}× speed")
         v["runs"].setText(self._run_summary)
+
+    def _elide_title(self) -> None:
+        room = max(40, self.lbl_macro.width())
+        self.lbl_macro.setText(self.lbl_macro.fontMetrics().elidedText(self._macro_title, Qt.ElideRight, room))
+        self.lbl_macro.setToolTip("Not saved yet" if self._dirty else str(self._macro_file or ""))
 
     def _update_estimate(self) -> None:
         s = self.settings
@@ -1076,7 +1155,7 @@ class MainWindow(QMainWindow):
         counts = {lane: 0 for lane, *_r in LANES}
         for ev in events:
             lane = LANE_OF.get(ev.event_type)
-            if lane:
+            if lane and ev.event_type not in ("mouse_up", "key_up"):  # a press and its release are one
                 counts[lane] += 1
         self.lbl_tape_info.setText(f"{counts['click']} clicks · {counts['key']} keys · "
                                    f"{counts['scroll']} scrolls · {counts['move']} moves")
@@ -1314,6 +1393,7 @@ class MainWindow(QMainWindow):
         if self.recorder.is_recording:
             events = self.recorder.stop()
             self.macro.events = events
+            self._forget_edits()
             self.macro.default_target = self._selected_target
             self._live_events = []
             self._record_started_at = None
@@ -1464,7 +1544,7 @@ class MainWindow(QMainWindow):
             self.tray.set_state("recording", "Recording in background…")
         else:
             self._set_timecode(fmt_timecode(self.macro.duration))
-            self._set_status(f"Idle — {len(self.macro.events)} events on the reel", "info")
+            self._set_status(f"Ready — {self.model.rowCount():,} steps recorded" if self.macro.events else "Idle — ready to record", "info")
             self.tray.set_state("idle", APP_NAME)
         self.tape.update()
         self._update_tape_info()
@@ -1478,6 +1558,9 @@ class MainWindow(QMainWindow):
         mode = "BG" if self.settings.playback_mode == "background" else "FG"
         self._set_status(f"Playing [{mode}] · loop {loop_str} · step {self.model.step_number(ev_idx - 1)}/{self.model.rowCount()}", "ok")
         self._play_ev_idx = ev_idx
+        row = self.model.step_number(ev_idx - 1) - 1
+        if self.model.set_playing(row) and row >= 0 and self.isVisible() and not self.isMinimized():
+            self.table.scrollTo(self.model.index(row, 0))
         events = self.macro.events
         if events and 0 < ev_idx <= len(events):
             self._set_timecode(fmt_timecode(events[ev_idx - 1].timestamp - events[0].timestamp), "play")
@@ -1502,6 +1585,7 @@ class MainWindow(QMainWindow):
             self.tray.set_state("playing", message)
         else:
             self._play_ev_idx = 0
+            self.model.set_playing(-1)
             self._set_timecode(fmt_timecode(self.macro.duration))
             self._set_status(message, "info")
             self.tray.set_state("idle", APP_NAME)
@@ -1523,18 +1607,82 @@ class MainWindow(QMainWindow):
         self.model.append(ev)
         self.steps_stack.setCurrentIndex(1)
         self.table.scrollToBottom()
-        self.lbl_counts.setText(f"{len(self._live_events)} events · {ev.timestamp:.2f}s")
+        self.lbl_counts.setText(f"{self.model.rowCount():,} steps · {ev.timestamp:.2f}s")
         self._update_tape_info()
 
     def _rebuild_steps(self) -> None:
         self.model.set_events(self.macro.events)
         self.steps_stack.setCurrentIndex(1 if self.macro.events else 0)
-        self.lbl_counts.setText(f"{len(self.macro.events)} events · {self.macro.duration:.2f}s")
+        self.lbl_counts.setText(f"{self.model.rowCount():,} steps · {self.macro.duration:.2f}s")
         if not self.recorder.is_recording:
             self._set_timecode(fmt_timecode(self.macro.duration))
         self._update_estimate()
         self._update_tape_info()
         self.tape.update()
+
+    def _change_events(self, events: list[MacroEvent]) -> None:
+        """Every edit goes through here, so it can be undone."""
+        self._undo.append(self.macro.events)
+        del self._undo[:-100]
+        self._redo.clear()
+        self._show_events(events)
+
+    def _show_events(self, events: list[MacroEvent]) -> None:
+        self.macro.events = events
+        self._set_dirty(True)
+        self._rebuild_steps()
+
+    def _forget_edits(self) -> None:
+        self._undo.clear()
+        self._redo.clear()
+
+    def undo(self) -> None:
+        self._step_back(self._undo, self._redo, "Undone")
+
+    def redo(self) -> None:
+        self._step_back(self._redo, self._undo, "Done again")
+
+    def _step_back(self, source: list, other: list, message: str) -> None:
+        if self.recorder.is_recording or self.is_playing or not source:
+            return
+        other.append(self.macro.events)
+        self._show_events(source.pop())
+        self._set_status(message, "info")
+
+    def _show_step_at(self, event_index: int) -> None:
+        row = self.model.step_number(event_index) - 1
+        if row >= 0:
+            self.table.selectRow(row)
+            self.table.scrollTo(self.model.index(row, 0), QAbstractItemView.PositionAtCenter)
+
+    def edit_selected(self) -> None:
+        if self.recorder.is_recording or self.is_playing:
+            return
+        rows = {i.row() for i in self.table.selectionModel().selectedRows()}
+        if len(rows) != 1:
+            self._set_status("Select one step to edit", "warn")
+            return
+        row = rows.pop()
+        step, events = self.model.steps[row], self.macro.events
+        first = events[step.indices[0]]
+        wait = wait_before(events, step) if step.indices[0] else None
+        where = (first.rel_x, first.rel_y) if first.event_type.startswith("mouse") else None
+        if wait is None and where is None:
+            self._set_status("The first step starts right away, so there is nothing to change", "info")
+            return
+        dialog = StepDialog(f"Step {row + 1} · {self.model.row_data(row)[2]}", wait, where, self)
+        if not dialog.exec():
+            return
+        new_wait, new_where = dialog.values()
+        if new_wait is not None and abs(new_wait - wait) < 0.0006:
+            new_wait = None
+        if new_where == where:
+            new_where = None
+        if new_wait is None and new_where is None:
+            return
+        self._change_events(edit_step(events, step, new_wait, new_where))
+        self.table.selectRow(row)
+        self._set_status(f"Changed step {row + 1}", "ok")
 
     def delete_selected(self) -> None:
         if self.recorder.is_recording or self.is_playing:
@@ -1542,25 +1690,24 @@ class MainWindow(QMainWindow):
         rows = {i.row() for i in self.table.selectionModel().selectedRows()}
         if not rows:
             return
-        self.macro.events = remove_steps(self.macro.events, [self.model.steps[r] for r in rows])
-        self._set_dirty(True)
-        self._rebuild_steps()
+        self._change_events(remove_steps(self.macro.events, [self.model.steps[r] for r in rows]))
         self._set_status(f"Deleted {len(rows)} step(s)", "info")
 
     def trim_mouse_moves(self) -> None:
         if self.recorder.is_recording or self.is_playing:
             return
         before = len(self.macro.events)
-        self.macro.events = [ev for ev in self.macro.events if ev.event_type != "mouse_move"]
-        removed = before - len(self.macro.events)
+        kept = [ev for ev in self.macro.events if ev.event_type != "mouse_move"]
+        removed = before - len(kept)
         if removed:
-            self._set_dirty(True)
-        self._rebuild_steps()
+            self._change_events(kept)
         self._set_status(f"Trimmed {removed} mouse moves", "info")
 
     # ================================================================== files
     def _set_dirty(self, dirty: bool) -> None:
         self._dirty = dirty
+        if self.library.current != self._macro_file:
+            self.library.refresh(MACROS_DIR, self._macro_file)
         name = self._macro_file.stem if self._macro_file else ("Untitled macro" if self.macro.events else "")
         self.setWindowTitle(f"{name}{' •' if dirty else ''} — {APP_NAME}" if name else f"{APP_NAME} v{APP_VERSION}")
         self._update_summary()
@@ -1581,7 +1728,7 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(save)
         box.exec()
         if box.clickedButton() is save:
-            return self.save_macro_dialog()
+            return self.save_macro()
         return box.clickedButton() is discard
 
     def new_macro(self) -> None:
@@ -1591,21 +1738,15 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard("start a new one"):
             return
         self.macro = Macro(default_target=self._selected_target)
+        self._forget_edits()
         self._macro_file = None
         self._set_dirty(False)
         self._rebuild_steps()
         self._set_status(f"New macro — press ● REC ({display_hotkey(self.settings.hotkey_record)}) to record", "info")
 
-    def clear_macro(self) -> None:
-        if self.recorder.is_recording or self.is_playing:
-            return
-        if not self._confirm_discard("clear it"):
-            return
-        self.macro.events.clear()
-        self._macro_file = None
-        self._set_dirty(False)
-        self._rebuild_steps()
-        self._set_status("Reel cleared", "info")
+    def save_macro(self) -> bool:
+        """Save into the open file; ask for a name only the first time."""
+        return self._save_to(self._macro_file) if self._macro_file and self.macro.events else self.save_macro_dialog()
 
     def save_macro_dialog(self) -> bool:
         if not self.macro.events:
@@ -1614,37 +1755,46 @@ class MainWindow(QMainWindow):
         MACROS_DIR.mkdir(parents=True, exist_ok=True)
         start = str(self._macro_file if self._macro_file else MACROS_DIR / "macro.json")
         path, _ = QFileDialog.getSaveFileName(self, "Save Macro", start, "Macro JSON (*.json)")
-        if not path:
-            return False
+        return self._save_to(Path(path)) if path else False
+
+    def _save_to(self, path: Path) -> bool:
         try:
-            self.macro.name = Path(path).stem
+            self.macro.name = path.stem
             self.macro.save(path)
         except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
             return False
-        self._macro_file = Path(path)
+        self._macro_file = path
         self._set_dirty(False)
-        self._set_status(f"Saved {Path(path).name}", "ok")
+        self.library.refresh(MACROS_DIR, path)
+        self._set_status(f"Saved {path.name}", "ok")
         return True
 
     def load_macro_dialog(self) -> None:
         if self.recorder.is_recording or self.is_playing:
             return
-        if not self._confirm_discard("open another macro"):
-            return
         MACROS_DIR.mkdir(parents=True, exist_ok=True)
         path, _ = QFileDialog.getOpenFileName(self, "Open Macro", str(MACROS_DIR), "Macro JSON (*.json)")
-        if not path:
+        if path:
+            self.open_macro(Path(path))
+
+    def open_macro(self, path: Path) -> None:
+        if self.recorder.is_recording or self.is_playing:
+            self._set_status("Stop recording / playback first", "warn")
+            return
+        if (path == self._macro_file and not self._dirty) or not self._confirm_discard("open another macro"):
             return
         try:
             self.macro = Macro.load(path)
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't open the macro", str(exc))
             return
-        self._macro_file = Path(path)
+        self._forget_edits()
+        self._macro_file = path
         self._set_dirty(False)
         self._rebuild_steps()
-        self._set_status(f"Loaded {Path(path).name} · {len(self.macro.events)} events", "info")
+        self.library.refresh(MACROS_DIR, path)
+        self._set_status(f"Loaded {path.name} · {self.model.rowCount():,} steps", "info")
 
     def show_about_dialog(self) -> None:
         s = self.settings
@@ -1655,8 +1805,8 @@ class MainWindow(QMainWindow):
             f"Hotkeys: {display_hotkey(s.hotkey_record)} Record · {display_hotkey(s.hotkey_play)} Play · "
             f"{display_hotkey(s.hotkey_stop)} Stop<br><br>"
             f"Settings &amp; macros folder:<br>{get_user_data_dir()}<br><br>"
-            "Tip: if an app ignores background input, switch Play to Foreground." if IS_MAC else
-            "Tip: if an app runs as Administrator or ignores background input, switch Play to Foreground.",
+            + ("Tip: if an app ignores background input, switch Play to Foreground." if IS_MAC else
+               "Tip: if an app runs as Administrator or ignores background input, switch Play to Foreground."),
         )
 
     # ================================================================== updates
@@ -1705,7 +1855,6 @@ class MainWindow(QMainWindow):
         self.lbl_update.setText(f"✨  Version {info.version} is available{size}")
         self.btn_update.setText("Update now")
         self.btn_update.setEnabled(True)
-        self.lbl_footer.hide()
         self.update_bar.show()
         if not manual:
             self.tray.notify(f"{APP_NAME} {info.version} is available",
@@ -1717,7 +1866,6 @@ class MainWindow(QMainWindow):
             self.settings.save(SETTINGS_PATH)
             self._update_info = None
             self.update_bar.hide()
-            self.lbl_footer.show()
 
     def _open_update_page(self) -> None:
         webbrowser.open(self._update_info.page_url if self._update_info else updater.RELEASES_PAGE)
@@ -1811,9 +1959,12 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
+        self._fit_panels()
         QTimer.singleShot(0, self._place_summary)
 
     def _place_summary(self) -> None:
+        self._elide_title()
+        self.table.setColumnWidth(3, max(100, min(260, int(self.table.width() * 0.26))))
         room = self.right.height() - self.tabs_card.sizeHint().height()
         self.summary.setVisible(room >= 190)
 

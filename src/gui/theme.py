@@ -91,6 +91,9 @@ def stylesheet() -> str:
     QWidget {{ color: {c('text')}; font-size: 13px; }}
     QFrame#card {{ background: {c('panel')}; border: 1px solid {c('line')}; border-radius: 14px; }}
     QFrame#well {{ background: {c('panel_hi')}; border: 1px solid {c('line')}; border-radius: 10px; }}
+    QFrame#sidebar {{ background: {c('panel')}; border: 0; border-right: 1px solid {c('line')}; }}
+    QFrame#divider {{ background: {c('line')}; border: 0; }}
+    QLabel#macroname {{ font-family: "{Theme.display}"; font-size: 20px; font-weight: 700; }}
     QFrame#pill {{ background: {c('panel')}; border: 1px solid {c('line')}; border-radius: 15px; }}
     QFrame#updatebar {{ background: {c('panel')}; border: 1px solid {c('accent')}; border-radius: 10px; }}
     QLabel {{ background: transparent; border: 0; }}
@@ -135,6 +138,14 @@ def stylesheet() -> str:
     QLineEdit:focus {{ border-color: {c('accent')}; }}
     QLineEdit#big {{ background: transparent; border: 0; padding: 0 2px; font-family: "{Theme.mono}";
         font-size: 20px; font-weight: 700; }}
+
+    QSpinBox, QDoubleSpinBox {{ background: {c('panel_hi')}; border: 1px solid {c('line')}; border-radius: 8px;
+        padding: 0 10px; min-width: 120px; min-height: 32px; selection-background-color: {c('accent')};
+        selection-color: {c('accent_text')}; }}
+    QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {c('accent')}; }}
+    QDialogButtonBox QPushButton {{ background: {c('panel_hi')}; border: 1px solid {c('line')}; min-width: 76px; }}
+    QDialogButtonBox QPushButton:hover {{ background: {c('ghost_hover')}; }}
+    QDialogButtonBox QPushButton:default {{ border-color: {c('accent')}; }}
 
     QTableView {{ background: {c('panel')}; alternate-background-color: {c('panel_hi')}; border: 0;
         gridline-color: transparent; selection-background-color: {c('ghost_hover')};

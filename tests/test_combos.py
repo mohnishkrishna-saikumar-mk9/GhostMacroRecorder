@@ -55,12 +55,12 @@ def test_sprint_added_to_a_held_key_is_a_combo_but_typing_overlap_is_not() -> No
     assert labels(sprint) == ["Shift + W"]
     typing = [ev(0, "down", 0x41), ev(.05, "down", SHIFT), ev(.08, "up", 0x41),
               ev(.1, "down", 0x42), ev(.15, "up", 0x42), ev(.2, "up", SHIFT)]
-    assert labels(typing) == ["key_down", "Shift + B", "key_up"]
+    assert labels(typing) == ["A", "Shift + B"]
 
 
 def test_modifier_alone_and_plain_keys() -> None:
     assert labels([ev(0, "down", ALT), ev(.1, "up", ALT)]) == ["Option" if IS_MAC else "Alt"]
-    assert labels([ev(0, "down", 0x41), ev(.1, "up", 0x41)]) == ["key_down", "key_up"]
+    assert labels([ev(0, "down", 0x41), ev(.1, "up", 0x41)]) == ["A"]
 
 
 def test_every_event_is_in_exactly_one_step() -> None:
@@ -107,6 +107,23 @@ def test_a_click_is_one_step() -> None:
         ("Left Down", "Client (10, 5)"), ("Left Up", "Client (10, 5)"), ("Left Up", "Client (10, 5)"),
         ("Left Down", "Client (10, 5)")]
     assert remove_steps(events, final.steps[:1]) == events[2:]  # deleting it removes the press and the release
+
+
+def test_editing_a_step_keeps_everything_else() -> None:
+    from src.steps import edit_step, wait_before
+
+    sized = WindowTarget(hwnd=9, title="S", process_name="s.exe", client_width=200, client_height=100)
+    events = [button_ev(0, "down", 10, target=sized), button_ev(.1, "up", 10, target=sized),
+              button_ev(1, "down", 20, target=sized), button_ev(1.2, "move", 30, target=sized),
+              button_ev(1.5, "up", 60, target=sized), ev(2, "down", 0x41), ev(2.1, "up", 0x41)]
+    drag = group_steps(events)[1]
+    assert drag.mouse == "Drag" and wait_before(events, drag) == pytest.approx(.9)
+    changed = edit_step(events, drag, wait=2.0, position=(50, 25))
+    assert [round(e.timestamp, 3) for e in changed] == [0, .1, 2.1, 2.3, 2.6, 3.1, 3.2]
+    assert [(e.rel_x, e.rel_y) for e in changed[2:5]] == [(50, 25), (60, 25), (90, 25)]
+    assert (changed[2].norm_x, changed[2].norm_y) == (.25, .25)
+    assert [e.timestamp for e in events] == [0, .1, 1, 1.2, 1.5, 2, 2.1]  # the originals stay, for undo
+    assert edit_step(events, group_steps(events)[0], wait=5)[0].timestamp == 0
 
 
 def test_modifiers_survive_save_and_load(tmp_path) -> None:

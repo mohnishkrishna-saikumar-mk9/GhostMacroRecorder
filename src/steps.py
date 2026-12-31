@@ -7,7 +7,7 @@ only the steps list, the step counts and Delete work with these groups.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from src.models import MODIFIER_KIND, MODIFIER_LABEL, MODIFIER_NAMES, MacroEvent
 
@@ -115,8 +115,6 @@ def group_steps(events: list[MacroEvent]) -> list[Step]:
         used.update(indices)
 
     for press in presses:
-        if not press.kinds:
-            continue
         indices = list(press.indices)
         for hold in press.holds:  # shown with the first key of the hold
             indices += [i for i in hold.indices if i not in used]
@@ -134,6 +132,37 @@ def group_steps(events: list[MacroEvent]) -> list[Step]:
     steps += [Step([i]) for i in range(len(events)) if i not in used]
     steps.sort(key=lambda s: s.indices[0])
     return steps
+
+
+def wait_before(events: list[MacroEvent], step: Step) -> float:
+    """Seconds between the previous event and this step (0 for the first one)."""
+    first = step.indices[0]
+    return max(0.0, events[first].timestamp - events[first - 1].timestamp) if first else 0.0
+
+
+def edit_step(events: list[MacroEvent], step: Step, wait: float | None = None,
+              position: tuple[int, int] | None = None) -> list[MacroEvent]:
+    """New events with this step moved in time and/or on screen. Everything after it keeps its own pauses."""
+    result = list(events)
+    first = step.indices[0]
+    if position is not None and events[first].event_type.startswith("mouse"):
+        dx, dy = position[0] - events[first].rel_x, position[1] - events[first].rel_y
+        path = range(first, step.indices[-1] + 1)  # a drag takes the mouse moves along
+        for i in path:
+            ev = events[i]
+            if dx == dy == 0 or (i not in step.indices and ev.event_type != "mouse_move"):
+                continue
+            x, y = max(0, ev.rel_x + dx), max(0, ev.rel_y + dy)
+            size = (ev.target.client_width, ev.target.client_height) if ev.target else (0, 0)
+            result[i] = replace(ev, rel_x=x, rel_y=y,
+                                norm_x=round(x / size[0], 6) if size[0] > 0 else 0.0,
+                                norm_y=round(y / size[1], 6) if size[1] > 0 else 0.0,
+                                screen_x=ev.screen_x + x - ev.rel_x, screen_y=ev.screen_y + y - ev.rel_y)
+    if wait is not None and first:
+        shift = max(0.0, wait) - wait_before(events, step)
+        if abs(shift) > 1e-6:
+            result[first:] = [replace(ev, timestamp=ev.timestamp + shift) for ev in result[first:]]
+    return result
 
 
 def remove_steps(events: list[MacroEvent], chosen: list[Step]) -> list[MacroEvent]:

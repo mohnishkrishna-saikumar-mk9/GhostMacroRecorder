@@ -59,17 +59,116 @@ def test_window_counts_and_deletes_combos_as_steps(window) -> None:
         key(.5, False, CTRL), key(1, True, 0x41), key(1.1, False, 0x41),
     ]
     window._rebuild_steps()
-    assert window.model.rowCount() == 4  # Ctrl + C, Ctrl + V, A down, A up
-    assert window.summary_vals["steps"].text().startswith("4 steps")
-    assert "8 steps" in window.lbl_estimate.text()  # 2 loops x 4
+    assert window.model.rowCount() == 3  # Ctrl + C, Ctrl + V, A
+    assert window.summary_vals["steps"].text().startswith("3 steps")
+    assert "6 steps" in window.lbl_estimate.text()  # 2 loops x 3
 
     window._update_play_progress(1, 2, 5, 8)
-    assert "step 2/4" in window.lbl_status.text()
+    assert "step 2/3" in window.lbl_status.text()
 
     window.table.selectRow(0)
     window.delete_selected()
     assert [e.vk_code for e in window.macro.events] == [CTRL, 0x56, 0x56, CTRL, 0x41, 0x41]
-    assert window.model.rowCount() == 3
+    assert window.model.rowCount() == 2
     window.table.selectRow(0)
     window.delete_selected()
     assert [e.vk_code for e in window.macro.events] == [0x41, 0x41]
+
+
+def mouse(t: float, what: str, x: int) -> MacroEvent:
+    return MacroEvent(timestamp=t, event_type=f"mouse_{what}", target=TARGET, button="left", rel_x=x, rel_y=5)
+
+
+def record(window) -> None:
+    window.macro.events = [mouse(0, "down", 10), mouse(.1, "up", 10), mouse(1, "move", 30),
+                           mouse(2, "down", 50), mouse(2.1, "up", 50)]
+    window._set_dirty(True)
+    window._rebuild_steps()
+
+
+def test_every_edit_can_be_undone(window, monkeypatch) -> None:
+    from src.gui import window as module
+
+    record(window)
+    before = list(window.macro.events)
+    window.undo()  # nothing to undo yet
+    assert window.macro.events == before and not window.btn_undo.isEnabled()
+
+    class Dialog:
+        def __init__(self, title, wait, where, parent):
+            assert (title, round(wait, 3), where) == ("Step 3 · Left Click", 1.0, (50, 5))
+
+        def exec(self):
+            return True
+
+        def values(self):
+            return 3.0, (80, 5)
+
+    monkeypatch.setattr(module, "StepDialog", Dialog)
+    window.table.selectRow(2)
+    window.edit_selected()
+    edited = list(window.macro.events)
+    assert [(e.timestamp, e.rel_x) for e in edited[3:]] == [(4, 80), (pytest.approx(4.1), 80)]
+    window.trim_mouse_moves()
+    window.table.selectRow(0)
+    window.delete_selected()
+    assert window.model.rowCount() == 1
+    window.undo()
+    window.undo()
+    assert window.macro.events == edited
+    window.undo()
+    assert window.macro.events == before
+    window.redo()
+    assert window.macro.events == edited
+    window.trim_mouse_moves()
+    assert not window.btn_redo.isEnabled()  # a new edit replaces what was undone
+
+
+def test_saved_macros_open_from_the_side_panel(window, monkeypatch) -> None:
+    from src.gui import window as module
+
+    record(window)
+    asked = []
+    path = module.MACROS_DIR / "One.json"
+    monkeypatch.setattr(module.QFileDialog, "getSaveFileName", lambda *a: asked.append(1) or (str(path), ""))
+    assert window.save_macro() and path.exists()
+    window.trim_mouse_moves()
+    assert window.lbl_macro.toolTip() == "Not saved yet"
+    assert window.save_macro() and len(asked) == 1  # the second save goes into the same file
+    items = window.library.list
+    assert [items.item(i).text() for i in range(items.count())] == ["One"]
+
+    window.new_macro()
+    assert window.model.rowCount() == 0 and window.library.current is None
+    window.library.chosen.emit(str(path))
+    assert window.model.rowCount() == 2 and window.library.current == path
+    assert not window._undo and not window._dirty
+
+    window.trim_mouse_moves()
+    window.table.selectRow(0)
+    window.delete_selected()
+    monkeypatch.setattr(window, "_confirm_discard", lambda _what: False)
+    window.library.chosen.emit(str(path))  # "Cancel" keeps the unsaved work
+    assert window.model.rowCount() == 1
+
+
+def test_the_step_being_played_is_marked(window) -> None:
+    record(window)
+    window._update_play_progress(1, 1, 4, 5)
+    assert window.model.playing_row == 2
+    window._runs_left = 1
+    window._update_play_ui(False, "Playback complete.")
+    assert window.model.playing_row == -1
+    window._show_step_at(1)
+    assert [i.row() for i in window.table.selectionModel().selectedRows()] == [0]
+
+
+def test_panels_fit_a_small_window(window) -> None:
+    window.resize(1000, 620)
+    window._fit_panels()
+    assert window.sidebar.isHidden() and not window.right.isHidden()
+    window._toggle_sidebar()
+    assert not window.sidebar.isHidden() and window.right.isHidden()
+    window.resize(1300, 800)
+    window._fit_panels()
+    assert not window.sidebar.isHidden() and not window.right.isHidden()

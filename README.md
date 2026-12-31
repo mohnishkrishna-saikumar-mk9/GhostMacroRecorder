@@ -196,7 +196,7 @@ On a Mac, `./build_mac.sh` makes the app and its `.dmg` in `dist/`.
 main.py                  entry point
 src/ui.py                interface (tape deck, steps list, settings)
 src/recorder.py          input capture
-src/steps.py             shows clicks and key combos (Ctrl + C) as one step
+src/steps.py             shows clicks and keys as one step; edits steps
 src/player.py            playback engine (repeat / timed runs)
 src/backend.py           picks the Windows or Mac code below
 src/win32_backend.py     Win32 background & foreground input

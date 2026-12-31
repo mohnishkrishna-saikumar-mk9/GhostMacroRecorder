@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.gui.theme import LANE_OF, LANES, Theme
-from src.models import MODIFIER_KIND, MacroEvent, WindowTarget
+from src.models import MacroEvent, WindowTarget
 from src.steps import Step, group_steps
 
 
@@ -271,12 +271,38 @@ class TapeView(QWidget):
     """Multi-lane tape: every click, key, scroll and move as a tick; a head during record/play."""
 
     LABEL_W = 62
+    clicked = Signal(int)  # index of the event nearest to the click
 
     def __init__(self, provider: Callable[[], dict], parent=None) -> None:
         super().__init__(parent)
         self.provider = provider
         self.setMinimumHeight(96)
         self.setAttribute(Qt.WA_OpaquePaintEvent, False)
+        self._ends: dict[int, float] = {}  # press -> when it was let go
+        self._ends_for: tuple = ()
+
+    def _releases(self, events: list[MacroEvent]) -> dict[int, float]:
+        stamp = (id(events), len(events), events[-1].timestamp if events else 0.0)
+        if stamp != self._ends_for:
+            self._ends_for, self._ends = stamp, {}
+            held: dict = {}
+            for i, ev in enumerate(events):
+                name = ev.button if ev.event_type.startswith("mouse") else ev.vk_code
+                if ev.event_type in ("mouse_down", "key_down"):
+                    held.setdefault(name, i)
+                elif ev.event_type in ("mouse_up", "key_up") and name in held:
+                    self._ends[held.pop(name)] = ev.timestamp
+        return self._ends
+
+    def mousePressEvent(self, e) -> None:
+        state = self.provider()
+        events = state["events"]
+        x0, x1 = self.LABEL_W, self.width() - 10
+        if e.button() != Qt.LeftButton or not events or state["recording"] or e.position().x() < x0 - 6:
+            return
+        span = max(events[-1].timestamp - events[0].timestamp, 0.5)
+        at = events[0].timestamp + (e.position().x() - x0) / max(1.0, x1 - x0) * span
+        self.clicked.emit(min(range(len(events)), key=lambda i: abs(events[i].timestamp - at)))
 
     def paintEvent(self, _e) -> None:
         state = self.provider()
@@ -334,8 +360,8 @@ class TapeView(QWidget):
         lane_index = {lane: i for i, (lane, *_r) in enumerate(LANES)}
         colours = {lane: Theme.lane(lane) for lane, *_r in LANES}
         seen: set[tuple[int, int]] = set()
-        p.setRenderHint(QPainter.Antialiasing, False)
-        for ev in events:
+        ends = self._releases(events)
+        for i, ev in enumerate(events):
             lane = LANE_OF.get(ev.event_type)
             if lane is None:
                 continue
@@ -346,9 +372,12 @@ class TapeView(QWidget):
             seen.add((li, px))
             cy = li * lane_h + lane_h / 2
             half = lane_h * (0.18 if lane == "move" else 0.32)
-            p.setPen(QPen(colours[lane], 2))
-            p.drawLine(QPointF(px, cy - half), QPointF(px, cy + half))
-        p.setRenderHint(QPainter.Antialiasing, True)
+            if ev.event_type in ("mouse_up", "key_up"):
+                continue  # part of its press
+            width = max(3.0, (ends.get(i, ev.timestamp) - ev.timestamp) / span * span_w)
+            p.setPen(Qt.NoPen)
+            p.setBrush(colours[lane])
+            p.drawRoundedRect(QRectF(px, cy - half, width, half * 2), 1.5, 1.5)
 
         play_idx = state.get("play_idx", 0)
         if recording:
@@ -379,6 +408,7 @@ class StepsModel(QAbstractTableModel):
         self.events: list[MacroEvent] = []
         self.steps: list[Step] = []
         self._rows: list[tuple] = []
+        self.playing_row = -1
         self._step_of: list[int] = []  # event index -> step number (from 1)
         self._reset_tail()
 
@@ -392,8 +422,7 @@ class StepsModel(QAbstractTableModel):
     def _row(i: int, step: Step, events: list[MacroEvent]) -> tuple:
         ev = events[step.indices[0]]
         if step.combo:
-            alone = MODIFIER_KIND.get(ev.vk_code) == step.combo
-            action = "Key Press" if alone else "Key Combo"
+            action = "Key Combo" if " + " in step.combo else "Key Press"
             details = step.combo + (f"  ·  held {step.held:.1f}s" if step.held >= 0.5 else "")
         else:
             action, details = ev.summary()
@@ -408,6 +437,7 @@ class StepsModel(QAbstractTableModel):
 
     def set_events(self, events: list[MacroEvent]) -> None:
         self.beginResetModel()
+        self.playing_row = -1
         self.events = list(events)
         self.steps = group_steps(self.events)
         self._rows = [self._row(i, step, self.events) for i, step in enumerate(self.steps, start=1)]
@@ -417,6 +447,19 @@ class StepsModel(QAbstractTableModel):
                 self._step_of[i] = number
         self._reset_tail()
         self.endResetModel()
+
+    def row_data(self, row: int) -> tuple:
+        return self._rows[row]
+
+    def set_playing(self, row: int) -> bool:
+        """Mark the row being played (-1 = none). True if it changed."""
+        if row == self.playing_row:
+            return False
+        old, self.playing_row = self.playing_row, row
+        for r in (old, row):
+            if 0 <= r < len(self._rows):
+                self.dataChanged.emit(self.index(r, 0), self.index(r, 4))
+        return True
 
     def step_number(self, event_index: int) -> int:
         """Which step an event belongs to (from 1)."""
@@ -463,6 +506,8 @@ class StepsModel(QAbstractTableModel):
         row = self._rows[index.row()]
         col = index.column()
         if role == Qt.DisplayRole:
+            return row[col]
+        if role == Qt.ToolTipRole and col in (3, 4):
             return row[col]
         if role == Qt.ForegroundRole and col == 2:
             return QBrush(Theme.lane(row[5]) if row[5] != "move" else Theme.q("muted"))
