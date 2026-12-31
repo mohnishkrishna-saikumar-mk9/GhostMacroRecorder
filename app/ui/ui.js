@@ -48,17 +48,18 @@ const clock = (s) => {
   const tenths = Math.floor(s * 10 + 1e-6), rest = ((tenths % 600) / 10).toFixed(1);
   return tenths < 600 ? `${rest} s` : `${Math.floor(tenths / 600)}:${rest.padStart(4, "0")}`;
 };
-/** The big time beside Play: "1.7 sec", "2 min 05 sec" or "1 h 05 min", with small units. */
-function bigTime(s) {
-  const whole = Math.floor(s + 1e-6), two = (n) => String(n).padStart(2, "0");
-  const parts = s < 60 ? [[(Math.floor(s * 10 + 1e-6) / 10).toFixed(1), "sec"]]
-    : s < 3600 ? [[Math.floor(whole / 60), "min"], [two(whole % 60), "sec"]]
-    : [[Math.floor(whole / 3600), "h"], [two(Math.floor(whole / 60) % 60), "min"]];
-  return parts.flatMap(([n, unit]) => [String(n), el("small", {}, unit)]);
+/** The timer beside Play: 00:01.7 with small tenths, from an hour on 6:25:08. The line under it is how far along it is. */
+function drawTimer(s, part = 0) {
+  const tenths = Math.floor(s * 10 + 1e-6), whole = Math.floor(tenths / 10), two = (n) => String(n).padStart(2, "0");
+  const long = whole >= 3600, minutes = Math.floor(whole / 60);
+  $("clock").replaceChildren(long ? `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(whole % 60)}` : `${two(minutes)}:${two(whole % 60)}`,
+    long ? "" : el("small", {}, `.${tenths % 10}`));
+  $("along").value = Math.max(0, Math.min(1, part));
 }
 function drawClock() {
   if (state.recording) return;
-  $("clock").replaceChildren(...(state.playing ? [...bigTime(playing.time), el("small", { class: "of" }, "of"), el("span", {}, ...bigTime(state.duration))] : bigTime(state.duration)));
+  if (state.playing) drawTimer(playing.time, state.duration ? playing.time / state.duration : 0);
+  else drawTimer(state.duration);
 }
 const speedText = (v) => `${Number(v.toFixed(2))}×`;
 
@@ -179,8 +180,6 @@ function drawNow() {
   if (state.playing && playing.loop) {
     const runs = playing.left !== null ? `${span(playing.left)} left` : playing.loops ? `run ${playing.loop} of ${playing.loops}` : `run ${playing.loop}`;
     text = `Step ${playing.row + 1} of ${rows.length} · ${runs}`;
-  } else if (!state.recording && !state.playing && state.steps && state.tone !== "warn" && state.tone !== "accent") {
-    text = `${state.status} · ${state.steps} step${state.steps === 1 ? "" : "s"}`;
   }
   $("status").textContent = text;
   $("status").title = text;
@@ -190,7 +189,7 @@ function drawNow() {
 
 setInterval(() => {
   if (!state || !state.recording || document.hidden) return;
-  $("clock").replaceChildren(...bigTime((performance.now() - recordedFrom) / 1000));
+  drawTimer((performance.now() - recordedFrom) / 1000);
   drawTape();
 }, 100);
 
@@ -449,7 +448,7 @@ function drawTape() {
     g.fillStyle = colour("line");
     g.fillRect(at, floor, 1, 5);
     g.fillStyle = colour("faint");
-    const label = step < 1 ? clock(k * step) : k * step < 60 ? `${k * step} s` : span(k * step, true);
+    const label = step < 1 ? (k * step).toFixed(1) : k * step < 60 ? String(k * step) : span(k * step, true);
     if (at + g.measureText(label).width < width - 8) g.fillText(label, at + 4, height - 7);
   }
   const seen = new Set();
