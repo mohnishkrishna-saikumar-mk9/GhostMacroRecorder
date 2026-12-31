@@ -82,6 +82,34 @@ jobs:
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           & $iscc installer\GhostMacroRecorder.iss
 
+      # What happens on a customer's computer: the published version is installed, then updated the way the app does it
+      - name: Update from the published version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern GhostMacroRecorder-Setup.exe --dir old
+          $app = "$env:ProgramFiles\Ghost Macro Recorder"
+          $old = Start-Process old\GhostMacroRecorder-Setup.exe '/VERYSILENT /SP- /NORESTART' -PassThru
+          if (-not $old.WaitForExit(180000)) { throw 'The published version did not install in time' }
+          Start-Sleep 10
+          Get-ChildItem $app | Format-Table Name
+          Get-Process GhostMacroRecorder -ErrorAction SilentlyContinue | Format-Table Name, Path
+          $macros = "$env:APPDATA\GhostMacroRecorder\macros"
+          New-Item -ItemType Directory -Force $macros | Out-Null
+          Set-Content "$macros\mine.json" '{}'
+          $new = Start-Process dist\GhostMacroRecorder-Setup.exe '/SILENT /SP- /NOCANCEL /CLOSEAPPLICATIONS /NORESTART' -PassThru
+          if (-not $new.WaitForExit(240000)) { throw 'The update did not finish in time' }
+          if ($new.ExitCode) { throw "The update ended with code $($new.ExitCode)" }
+          Start-Sleep 20
+          Get-ChildItem $app | Format-Table Name
+          Get-Process GhostMacroRecorder, GhostEngine -ErrorAction Stop | Format-Table Name, Path
+          if (-not (Get-Process GhostEngine).Path.StartsWith($app)) { throw 'The new version is not the one running' }
+          if (Test-Path "$app\_internal") { throw 'Files of the old version were left behind' }
+          if (-not (Test-Path "$macros\mine.json")) { throw 'A saved macro is gone' }
+          if (Select-String -Quiet Traceback "$env:APPDATA\GhostMacroRecorder\error.log" -ErrorAction SilentlyContinue) { throw 'The new version reported an error' }
+          taskkill /F /T /IM GhostMacroRecorder.exe
+
       # Release notes = the tag's message, e.g.  git tag -a v1.0.2 -m "Fixes X" -m "- Adds Y"
       # The website's Releases page shows these lines.
       - name: Read release notes from the tag
