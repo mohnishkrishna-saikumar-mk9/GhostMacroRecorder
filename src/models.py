@@ -32,6 +32,59 @@ MAX_MACRO_FILE_BYTES = 256 * 1024 * 1024
 MAX_MACRO_EVENTS = 500_000
 
 
+# In a file, a press and its release are one entry: the release, plus what was different when it went down
+PRESS_ENTRIES = {"mouse_click": ("mouse_down", "mouse_up"), "key_press": ("key_down", "key_up")}
+
+
+def _join_presses(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per click or key press. Unchanged if the events could not be rebuilt exactly."""
+    joined: list[dict[str, Any]] = []
+    held: dict[tuple, list[int]] = {}
+    gone: set[int] = set()
+    for i, row in enumerate(rows):
+        kind, _, way = row["event_type"].partition("_")
+        name = (kind, row["button"] if kind == "mouse" else row["vk_code"])
+        if way == "down":
+            held.setdefault(name, []).append(i)  # a held key repeats its "down"
+        elif way == "up" and name in held:
+            downs = held.pop(name)
+            gone.update(downs)
+            entry = dict(row, event_type="mouse_click" if kind == "mouse" else "key_press")
+            entry["pressed"] = [
+                {k: v for k, v in {"modifiers": [], **rows[d]}.items()
+                 if k != "event_type" and v != row.get(k, [] if k == "modifiers" else None)} for d in downs]
+            row = entry
+        joined.append(row)
+    downs_left = {i for indices in held.values() for i in indices}
+    result = [row for i, row in enumerate(joined) if i not in gone or i in downs_left]
+    return result if _split_presses(result) == rows else rows
+
+
+def _split_presses(entries: list[Any]) -> list[Any]:
+    """The separate press and release events again, in the order they happened."""
+    rows: list[Any] = []
+    split = False
+    for entry in entries:
+        names = PRESS_ENTRIES.get(str(entry.get("event_type", ""))) if isinstance(entry, dict) else None
+        if names is None:
+            rows.append(entry)
+            continue
+        pressed = entry.get("pressed")
+        if not isinstance(pressed, list) or not pressed or not all(isinstance(p, dict) for p in pressed):
+            raise ValueError("A click or key press in this macro doesn't say when it was pressed.")
+        split = True
+        up = {k: v for k, v in entry.items() if k != "pressed"}
+        for changes in pressed:
+            row = {**up, **changes, "event_type": names[0]}
+            if not row.get("modifiers"):
+                row.pop("modifiers", None)
+            rows.append(row)
+        rows.append({**up, "event_type": names[1]})
+    if split:
+        rows.sort(key=lambda r: float(r.get("timestamp", 0.0)) if isinstance(r, dict) else 0.0)
+    return rows
+
+
 def _replace_file(path: Path, data: bytes) -> None:
     """Write beside the file, then swap: a full disk or a crash can't destroy the previous version."""
     partial = path.with_name(path.name + ".tmp")
@@ -65,7 +118,7 @@ class WindowTarget:
         return f"[{proc}] {title}"
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
+        data = dict(vars(self))
         if not self.popup:
             del data["popup"]
         return data
@@ -139,7 +192,7 @@ class MacroEvent:
         return self.event_type, ""
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
+        data = dict(vars(self), modifiers=list(self.modifiers))  # asdict() is ten times slower
         data["target"] = self.target.to_dict() if self.target else None
         if not self.modifiers:
             del data["modifiers"]
@@ -211,8 +264,9 @@ class Macro:
             "version": self.version,
             "default_target": self.default_target.to_dict() if self.default_target else None,
         })
-        # One event per line: still readable, and about a third smaller than indented JSON
-        lines = ",\n".join(json.dumps(ev.to_dict(), separators=(",", ":")) for ev in self.events)
+        # One click, key press or move per line
+        rows = _join_presses([ev.to_dict() for ev in self.events])
+        lines = ",\n".join(json.dumps(row, separators=(",", ":")) for row in rows)
         data = f'{head[:-1]}, "events": [\n{lines}\n]}}\n'.encode("utf-8")
         if len(data) > MAX_MACRO_FILE_BYTES:
             raise ValueError("This macro is too big to save. Use Trim moves, or delete some steps, and save again.")
@@ -230,6 +284,7 @@ class Macro:
         raw_events = data.get("events", [])
         if not isinstance(raw_events, list):
             raise ValueError("Macro 'events' field must be a list.")
+        raw_events = _split_presses(raw_events)
         if len(raw_events) > MAX_MACRO_EVENTS:
             raise ValueError(f"Macro exceeds maximum event count ({MAX_MACRO_EVENTS}).")
         return cls(

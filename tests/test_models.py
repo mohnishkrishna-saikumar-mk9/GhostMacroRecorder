@@ -139,3 +139,42 @@ def test_macro_load_rejects_invalid_event_and_oversized_file(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="Unsupported mouse button"):
         Macro.load(bad_btn_file)
 
+
+def test_a_file_holds_each_click_and_key_press_once(tmp_path: Path) -> None:
+    import json
+    import pytest
+
+    app = WindowTarget(hwnd=5, title="App", process_name="a.exe", client_width=200, client_height=100)
+    renamed = WindowTarget(hwnd=5, title="App *", process_name="a.exe", client_width=200, client_height=100)
+
+    def ev(t: float, what: str, **more) -> MacroEvent:
+        return MacroEvent(timestamp=t, event_type=what, **{"target": app, **more})
+
+    left = {"button": "left", "rel_y": 5}
+    events = [
+        ev(0, "key_up", vk_code=0x42),  # let go of something pressed before recording
+        ev(.1, "mouse_down", rel_x=10, **left), ev(.2, "mouse_up", rel_x=10, **left),  # a click
+        ev(1, "key_down", vk_code=0xA2), ev(1.1, "key_down", vk_code=0x43, char="c", modifiers=[0xA2]),
+        ev(1.2, "key_up", vk_code=0x43), ev(1.3, "key_up", vk_code=0xA2),  # Ctrl + C
+        ev(2, "key_down", vk_code=0x57), ev(2.5, "key_down", vk_code=0x57),  # W held, repeating
+        ev(2.6, "mouse_down", rel_x=10, **left), ev(2.7, "mouse_move", rel_x=40),
+        ev(2.8, "mouse_up", rel_x=90, button="left", rel_y=5, target=renamed),  # a drag meanwhile
+        ev(3, "key_up", vk_code=0x57), ev(4, "mouse_down", rel_x=1, **left),  # never let go
+    ]
+    path = Macro(events=events).save(tmp_path / "m.json")
+    saved = json.loads(path.read_text(encoding="utf-8"))["events"]
+    assert [e["event_type"] for e in saved] == [
+        "key_up", "mouse_click", "key_press", "key_press", "mouse_move", "mouse_click", "key_press", "mouse_down"]
+    assert saved[1]["rel_x"] == 10 and saved[1]["pressed"] == [{"timestamp": .1}]
+    assert Macro.load(path).events == events  # plays exactly as recorded
+
+    same_time = [ev(1, "key_up", vk_code=0x41), ev(1, "key_down", vk_code=0x41), ev(1, "key_down", vk_code=0x42),
+                 ev(1, "key_up", vk_code=0x41), ev(1, "key_up", vk_code=0x42)]
+    assert Macro.load(Macro(events=same_time).save(path)).events == same_time
+
+    old = tmp_path / "old.json"  # saved by 1.2.2 and before: two entries per click
+    old.write_text(json.dumps({"events": [e.to_dict() for e in events]}), encoding="utf-8")
+    assert Macro.load(old).events == events
+    old.write_text(json.dumps({"events": [{"event_type": "mouse_click", "button": "left"}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="when it was pressed"):
+        Macro.load(old)
