@@ -383,10 +383,10 @@ class StepsModel(QAbstractTableModel):
         self._reset_tail()
 
     def _reset_tail(self) -> None:
-        # While recording, only the steps since all keys were last up can still change
+        # While recording, only the steps since all keys and buttons were last up can still change
         self._tail_event = len(self.events)
         self._tail_row = len(self._rows)
-        self._open: set[int] = set()
+        self._open: set[int | str] = set()
 
     @staticmethod
     def _row(i: int, step: Step, events: list[MacroEvent]) -> tuple:
@@ -397,6 +397,12 @@ class StepsModel(QAbstractTableModel):
             details = step.combo + (f"  ·  held {step.held:.1f}s" if step.held >= 0.5 else "")
         else:
             action, details = ev.summary()
+        if step.mouse:
+            action = action.replace("Down", step.mouse)
+            if step.mouse == "Drag":
+                end = events[step.indices[-1]]
+                details += f" to ({end.rel_x}, {end.rel_y})"
+            details += f"  ·  held {step.held:.1f}s" if step.held >= 0.5 else ""
         target = ev.target.display_label if ev.target else "—"
         return (str(i), f"{ev.timestamp:.3f}", action, target, details, LANE_OF.get(ev.event_type, "move"))
 
@@ -417,12 +423,16 @@ class StepsModel(QAbstractTableModel):
         return self._step_of[event_index] if 0 <= event_index < len(self._step_of) else 0
 
     def append(self, ev: MacroEvent) -> None:
-        """Add a live event. A key that completes a combo updates that combo's row."""
+        """Add a live event. One that completes a combo or a click updates that row."""
         self.events.append(ev)
         if ev.event_type == "key_down":
             self._open.add(ev.vk_code)
         elif ev.event_type == "key_up":
             self._open.discard(ev.vk_code)
+        elif ev.event_type == "mouse_down":
+            self._open.add(ev.button)
+        elif ev.event_type == "mouse_up":
+            self._open.discard(ev.button)
         tail = self.events[self._tail_event:]
         first, had = self._tail_row, len(self._rows) - self._tail_row
         rows = [self._row(first + n, step, tail) for n, step in enumerate(group_steps(tail), start=1)]

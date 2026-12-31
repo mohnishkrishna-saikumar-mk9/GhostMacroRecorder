@@ -1,4 +1,5 @@
-"""Group raw key events into the steps people think in: Ctrl down, C down, C up, Ctrl up = "Ctrl + C".
+"""Group raw events into the steps people think in: Ctrl down, C down, C up, Ctrl up = "Ctrl + C",
+and a mouse button going down and up = one click (or one drag, if the mouse moved in between).
 
 The recorded events are kept as they are (games need the exact press and release times);
 only the steps list, the step counts and Delete work with these groups.
@@ -13,6 +14,7 @@ from src.models import MODIFIER_KIND, MODIFIER_LABEL, MODIFIER_NAMES, MacroEvent
 # A key that was already down counts as part of a combo only if it overlaps the modifier this
 # long. Fast typists overlap keys for a moment ("a" still down when Shift goes down for "B").
 MIN_OVERLAP = 0.3
+CLICK_SLOP = 3  # pixels the mouse may move during a click before it counts as a drag
 
 
 @dataclass(eq=False)
@@ -37,6 +39,7 @@ class Step:
     combo: str = ""  # "Ctrl + C", or "Shift" for a modifier pressed on its own
     held: float = 0.0
     press: _Press | None = None
+    mouse: str = ""  # "Click" or "Drag" when this is a whole button press
 
 
 def key_label(ev: MacroEvent) -> str:
@@ -45,6 +48,21 @@ def key_label(ev: MacroEvent) -> str:
         return chr(ev.vk_code)
     name = ev.key_name or ev.char or f"VK_{ev.vk_code}"
     return name.replace("_", " ").title() if len(name) > 1 else name
+
+
+def _clicks(events: list[MacroEvent]) -> list[tuple[int, int]]:
+    """Each button press with its release, if both happened in the same window."""
+    pairs: list[tuple[int, int]] = []
+    pressed: dict[str, int] = {}
+    for i, ev in enumerate(events):
+        if ev.event_type == "mouse_down":
+            pressed[ev.button] = i
+        elif ev.event_type == "mouse_up" and ev.button in pressed:
+            down = pressed.pop(ev.button)
+            a, b = events[down].target, ev.target
+            if (a.hwnd if a else 0) == (b.hwnd if b else 0):
+                pairs.append((down, i))
+    return pairs
 
 
 def group_steps(events: list[MacroEvent]) -> list[Step]:
@@ -108,6 +126,11 @@ def group_steps(events: list[MacroEvent]) -> list[Step]:
         if not hold.members:
             kind = next(iter(hold.kinds))
             add(hold, hold.indices, MODIFIER_LABEL.get(kind, kind))
+    for down, up in _clicks(events):
+        a, b = events[down], events[up]
+        moved = max(abs(a.rel_x - b.rel_x), abs(a.rel_y - b.rel_y)) > CLICK_SLOP
+        steps.append(Step([down, up], held=b.timestamp - a.timestamp, mouse="Drag" if moved else "Click"))
+        used.update((down, up))
     steps += [Step([i]) for i in range(len(events)) if i not in used]
     steps.sort(key=lambda s: s.indices[0])
     return steps

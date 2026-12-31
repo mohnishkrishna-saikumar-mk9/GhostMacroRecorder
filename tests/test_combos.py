@@ -79,7 +79,34 @@ def test_delete_keeps_a_modifier_only_while_it_is_needed() -> None:
 
     click = [ev(0, "down", CTRL), ev(.1, "down", 0x43), ev(.2, "up", 0x43), ev(.3, "mouse_down"),
              ev(.4, "mouse_up"), ev(.5, "up", CTRL)]
-    assert labels(remove_steps(click, group_steps(click)[:1])) == ["Ctrl", "mouse_down", "mouse_up"]
+    assert labels(remove_steps(click, group_steps(click)[:1])) == ["Ctrl", "mouse_down"]  # the click is one step
+
+
+def button_ev(t: float, what: str, x: int = 0, button: str = "left", target: WindowTarget = TARGET) -> MacroEvent:
+    return MacroEvent(timestamp=t, event_type=f"mouse_{what}", target=target, button=button, rel_x=x, rel_y=5)
+
+
+def test_a_click_is_one_step() -> None:
+    from src.gui.widgets import StepsModel
+
+    other = WindowTarget(hwnd=TARGET.hwnd + 1, title="Other", process_name="o.exe")
+    events = [button_ev(0, "down", 10), button_ev(.1, "up", 11),  # a click
+              button_ev(1, "down", 10), button_ev(1.2, "move", 40), button_ev(1.7, "up", 90),  # a drag
+              button_ev(2, "down", 10), button_ev(2.1, "down", 10, "right"), button_ev(2.2, "up", 10),
+              button_ev(2.3, "up", 10, "right"),
+              button_ev(3, "down", 10), button_ev(3.1, "up", 10, target=other),  # ends in another window
+              button_ev(4, "up", 10), button_ev(5, "down", 10)]  # halves without a partner
+    live, final = StepsModel(), StepsModel()
+    for e in events:
+        live.append(e)
+    final.set_events(events)
+    assert live._rows == final._rows
+    assert [(r[2], r[4]) for r in final._rows] == [
+        ("Left Click", "Client (10, 5)"), ("Left Drag", "Client (10, 5) to (90, 5)  ·  held 0.7s"),
+        ("Mouse Move", "Client (40, 5)"), ("Left Click", "Client (10, 5)"), ("Right Click", "Client (10, 5)"),
+        ("Left Down", "Client (10, 5)"), ("Left Up", "Client (10, 5)"), ("Left Up", "Client (10, 5)"),
+        ("Left Down", "Client (10, 5)")]
+    assert remove_steps(events, final.steps[:1]) == events[2:]  # deleting it removes the press and the release
 
 
 def test_modifiers_survive_save_and_load(tmp_path) -> None:
