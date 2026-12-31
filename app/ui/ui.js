@@ -43,7 +43,23 @@ function icon(name) {
   return svg;
 }
 
-const clock = (s) => `${Math.floor(s / 60)}:${(Math.floor((s % 60) * 10) / 10).toFixed(1).padStart(4, "0")}`;
+/** A moment in the macro: "1.3 s", from a minute on "2:05.3". */
+const clock = (s) => {
+  const tenths = Math.floor(s * 10 + 1e-6), rest = ((tenths % 600) / 10).toFixed(1);
+  return tenths < 600 ? `${rest} s` : `${Math.floor(tenths / 600)}:${rest.padStart(4, "0")}`;
+};
+/** The big time beside Play: "1.7 sec", "2 min 05 sec" or "1 h 05 min", with small units. */
+function bigTime(s) {
+  const whole = Math.floor(s + 1e-6), two = (n) => String(n).padStart(2, "0");
+  const parts = s < 60 ? [[(Math.floor(s * 10 + 1e-6) / 10).toFixed(1), "sec"]]
+    : s < 3600 ? [[Math.floor(whole / 60), "min"], [two(whole % 60), "sec"]]
+    : [[Math.floor(whole / 3600), "h"], [two(Math.floor(whole / 60) % 60), "min"]];
+  return parts.flatMap(([n, unit]) => [String(n), el("small", {}, unit)]);
+}
+function drawClock() {
+  if (state.recording) return;
+  $("clock").replaceChildren(...(state.playing ? [...bigTime(playing.time), el("small", { class: "of" }, "of"), el("span", {}, ...bigTime(state.duration))] : bigTime(state.duration)));
+}
 const speedText = (v) => `${Number(v.toFixed(2))}×`;
 
 // ------------------------------------------------------------------ what the engine reports
@@ -169,12 +185,12 @@ function drawNow() {
   $("status").textContent = text;
   $("status").title = text;
   $("status").className = state.tone;
-  if (!state.recording) $("clock").textContent = clock(state.playing ? playing.time : state.duration);
+  drawClock();
 }
 
 setInterval(() => {
   if (!state || !state.recording || document.hidden) return;
-  $("clock").textContent = clock((performance.now() - recordedFrom) / 1000);
+  $("clock").replaceChildren(...bigTime((performance.now() - recordedFrom) / 1000));
   drawTape();
 }, 100);
 
@@ -433,7 +449,7 @@ function drawTape() {
     g.fillStyle = colour("line");
     g.fillRect(at, floor, 1, 5);
     g.fillStyle = colour("faint");
-    const label = step < 1 ? clock(k * step) : span(k * step, true);
+    const label = step < 1 ? clock(k * step) : k * step < 60 ? `${k * step} s` : span(k * step, true);
     if (at + g.measureText(label).width < width - 8) g.fillText(label, at + 4, height - 7);
   }
   const seen = new Set();

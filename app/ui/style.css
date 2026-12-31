@@ -136,6 +136,8 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 .recording .rec { animation: pulse 1.6s ease-in-out infinite; }
 .now { flex: 1; min-width: 0; display: grid; padding: 0 12px; }
 #clock { font: 600 22px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+#clock { white-space: nowrap; } #clock small { margin: 0 7px 0 4px; color: var(--soft); font-size: 13px; font-weight: 500; }
+#clock .of { margin-left: 0; } #clock span { color: var(--soft); }
 .recording #clock { color: var(--rec); } .playing #clock { color: var(--go); }
 #status { color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #status.warn { color: var(--amber); } .light #status.warn { color: #9a5b00; }
