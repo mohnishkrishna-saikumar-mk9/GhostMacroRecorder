@@ -22,7 +22,7 @@ body { display: flex; background: var(--bg); color: var(--text); overflow: hidde
 h1, h2, h3, p { margin: 0; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 button, input { font: inherit; color: inherit; }
-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 34px; padding: 0 14px; border: 0;
+button { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 34px; padding: 0 14px; border: 0;
   border-radius: 9px; background: var(--lift); font-weight: 600; font-size: 13px; transition: background .12s, color .12s, transform .08s; }
 button:hover { background: color-mix(in srgb, var(--lift) 82%, var(--text)); }
 button:active { transform: scale(.97); }
@@ -65,19 +65,21 @@ h1 { flex: 1; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow
 h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 2px 8px; border-radius: 50%; background: var(--amber); }
 .banner { display: flex; align-items: center; gap: 6px; margin: 4px 20px 8px; padding: 6px 6px 6px 14px; border-radius: 11px; background: var(--card); }
 .banner span { flex: 1; font-weight: 600; font-size: 13px; }
-.where { display: flex; align-items: center; gap: 10px; padding: 8px 20px 12px; color: var(--soft); }
-#target { min-width: 0; max-width: 60%; color: var(--text); background: var(--card); }
+.where { display: flex; align-items: center; gap: 8px; padding: 6px 20px 10px; color: var(--soft); }
+#target { flex: 1; min-width: 0; height: 38px; justify-content: flex-start; color: var(--text); background: var(--card); }
 #target:hover { background: var(--lift); }
-#target b { font-weight: 650; }
+#target b { flex: none; font-weight: 650; }
+#target span { flex: none; color: var(--soft); font-weight: 400; }
+#target svg { margin-left: auto; color: var(--soft); }
 #target small { font-size: 13px; font-weight: 400; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#pick { background: none; color: var(--soft); }
-#pick:hover { background: var(--lift); color: var(--text); }
+#pick { height: 38px; background: var(--card); }
+#pick:hover { background: var(--lift); }
 #pick.on { color: var(--amber); }
 
 .list { flex: 1; min-height: 0; overflow: auto; margin: 0 12px 8px; padding: 0 8px; border-radius: 12px; outline-offset: -2px; }
 #rows { position: relative; }
 .row { position: absolute; left: 0; right: 0; height: 40px; display: grid; align-items: center; gap: 12px; padding: 0 12px 0 0; border-radius: 10px;
-  grid-template-columns: 40px 26px 116px minmax(110px, 1fr) minmax(0, 200px) 62px; }
+  grid-template-columns: 34px 26px 108px minmax(150px, 2fr) minmax(0, 3fr) 56px; }
 .row:hover { background: var(--card); }
 .row.sel { background: color-mix(in srgb, var(--amber) 15%, transparent); }
 .row.on { background: color-mix(in srgb, var(--go) 20%, transparent); }
@@ -89,7 +91,6 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 .row .d kbd { color: var(--text); }
 .row .w { color: var(--faint); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .click { --c: var(--click); } .key { --c: var(--key); } .scroll { --c: var(--scroll); } .move { --c: var(--move); }
-body.narrow .row { grid-template-columns: 40px 26px 116px minmax(110px, 1fr) minmax(0, 150px) 62px; }
 
 #empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 0 24px 24px; text-align: center; }
 #empty img { width: 76px; height: 76px; border-radius: 20px; margin-bottom: 8px; }
@@ -102,7 +103,7 @@ body.narrow .row { grid-template-columns: 40px 26px 116px minmax(110px, 1fr) min
 /* deck */
 .deck { flex: none; margin: 4px 20px 6px; border-radius: 16px; background: var(--card); overflow: hidden; }
 .controls { display: flex; align-items: center; gap: 8px; padding: 14px 16px 12px; }
-#tape { display: block; width: 100%; height: 84px; background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
+#tape { display: block; width: 100%; background: color-mix(in srgb, var(--bg) 45%, var(--card)); }
 .round { height: 40px; min-width: 104px; padding: 0 18px 0 16px; border-radius: 10px; font-size: 14px; }
 .round i { width: 12px; height: 12px; background: var(--hue); transition: border-radius .15s; }
 .round.main { background: var(--hue); color: var(--ink); }

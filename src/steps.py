@@ -209,7 +209,7 @@ def step_row(step: Step, events: list[MacroEvent]) -> tuple:
     if step.held >= 0.5:
         details += f"  ·  held {step.held:.1f}s"
     return (round(ev.timestamp, 3), round(last.timestamp - ev.timestamp, 3), LANE_OF.get(ev.event_type, "move"),
-            action, details, ev.target.display_label if ev.target else "")
+            action, details, (ev.target.title or ev.target.process_name) if ev.target else "")
 
 
 class StepList:

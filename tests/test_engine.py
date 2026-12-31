@@ -92,6 +92,22 @@ def test_choosing_a_shortcut(ghost, code, mods, result) -> None:
     assert ("problem" in answer) is (result is None)
 
 
+def test_a_test_build_never_offers_an_older_release(ghost, monkeypatch) -> None:
+    monkeypatch.setattr(module.updater, "check_latest", lambda: pytest.fail("asked GitHub"))
+    monkeypatch.setattr(module, "TEST_BUILD", True)
+    ghost._auto_update_check()
+    ghost.ask("check_updates")
+    assert "test build" in ghost.last("state")["status"] and ghost.last("state")["update"] is None
+
+
+@pytest.mark.parametrize("free, says", [((), "second Ghost"), (("play", "stop", "target"), "uses F9."), (("stop", "target"), "F9 and F10")])
+def test_taken_shortcuts_are_named(ghost, free, says) -> None:
+    ghost.settings = AppSettings(hotkey_record="F9", hotkey_play="F10")
+    ghost.hotkeys.last_results = {action: action in free for action in module.HOTKEYS}
+    ghost._on_hotkeys()
+    assert says in ghost.status[0]
+
+
 # --- steps -----------------------------------------------------------------
 def test_combos_count_and_delete_as_steps(ghost) -> None:
     ghost.ask("set", repeat_count=2, loop_delay=0)

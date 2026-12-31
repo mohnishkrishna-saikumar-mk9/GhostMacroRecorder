@@ -11,6 +11,7 @@ APP_NAME = "Ghost Macro Recorder"
 APP_SLUG = "GhostMacroRecorder"
 LEGACY_SLUG = "BackgroundMacroRecorder"
 APP_VERSION = "1.0.0"
+TEST_BUILD = APP_VERSION == "1.0.0"  # releases get their number from the tag; anything else was built by hand
 
 
 def get_user_data_dir() -> Path:

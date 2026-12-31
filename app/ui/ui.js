@@ -118,6 +118,7 @@ function drawState() {
   $("list").hidden = !$("empty").hidden;
   drawUpdate();
   drawNow();
+  drawTape();
   drawPicked();
   if (!$("settings").hidden) drawSettings();
   if (redrawPop) redrawPop();
@@ -180,7 +181,7 @@ function row(i) {
     el("span", { class: "n" }, String(i + 1)),
     el("span", { class: "ico" }, icon(r[ACTION].endsWith("Drag") ? "drag" : r[LANE])),
     el("span", { class: "a" }, r[ACTION].toLowerCase().replace(/^./, (c) => c.toUpperCase())), details,
-    el("span", { class: "w", title: r[WINDOW] }, r[WINDOW].replace(/^\[[^\]]*\] /, "")),
+    el("span", { class: "w", title: r[WINDOW] }, r[WINDOW]),
     el("span", { class: "t" }, clock(r[TIME])));
   node.style.top = `${i * ROW}px`;
   node.dataset.i = i;
@@ -252,6 +253,11 @@ async function editPicked() {
 // ------------------------------------------------------------------ tape
 function drawTape() {
   const canvas = $("tape");
+  // Only the kinds of steps this macro has get a track, so no line stays empty
+  const live = Boolean(state && state.recording);
+  const lanes = [0, 1, 2].filter((lane) => live || rows.some((r) => Math.min(LANES.indexOf(r[LANE]), 2) === lane));
+  canvas.hidden = !lanes.length;
+  canvas.style.height = `${33 + lanes.length * 17}px`;
   const width = canvas.clientWidth, height = canvas.clientHeight, dpr = devicePixelRatio;
   if (!width) return;
   if (canvas.width !== Math.round(width * dpr)) canvas.width = Math.round(width * dpr);
@@ -267,7 +273,7 @@ function drawTape() {
   // One faint track per kind of step, and a time scale below them
   const floor = height - 22;
   g.fillStyle = colour("line");
-  for (let lane = 0; lane < 3; lane++) g.fillRect(16, 16 + lane * 17, width - 32, 1);
+  for (let k = 0; k < lanes.length; k++) g.fillRect(16, 16 + k * 17, width - 32, 1);
   const step = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200].find((s) => (s / length) * (width - 32) >= 72) || 21600;
   g.font = '11px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
   for (let k = 0; k * step <= length + 1e-6; k++) {
@@ -286,7 +292,7 @@ function drawTape() {
     const passed = !(state && state.playing) || head < 0 || r[TIME] - start <= head;
     g.globalAlpha = passed ? 1 : 0.35;
     const tall = lane === 3 ? 4 : 12, long = Math.max(4, (r[LENGTH] / length) * (width - 32));
-    const top = 16 + Math.min(lane, 2) * 17 - tall / 2;
+    const top = 16 + lanes.indexOf(Math.min(lane, 2)) * 17 - tall / 2;
     g.fillStyle = colour(r[LANE]);
     g.beginPath();
     g.roundRect(left, top, long, tall, Math.min(3, long / 2));
@@ -471,7 +477,7 @@ function drawSettings() {
       option(ghost.mac ? "Open at login" : "Start with Windows", "", toggle(state.autostart, autostart, "Start with the computer")),
       sw("always_on_top", "Stay above other windows"),
       sw("check_updates", "Tell me about new versions", "Asks GitHub when Ghost opens. Nothing about you is sent."),
-      option(`Version ${state.version}`, state.status.includes("version") || state.status.includes("GitHub") ? state.status : "",
+      option(state.test_build ? "Test build" : `Version ${state.version}`, state.status.includes("version") || state.status.includes("test build") || state.status.includes("GitHub") ? state.status : "",
         el("button", { onclick: () => ask("check_updates") }, "Check for updates")),
       option("Macros folder", "", el("button", { onclick: () => ghost.do("openFolder") }, "Open folder"))));
   $("page").scrollTop = at;

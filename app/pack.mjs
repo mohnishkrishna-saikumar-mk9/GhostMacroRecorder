@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const dist = path.join(root, "dist");
+const dist = path.resolve(process.argv[2] || path.join(root, "dist"));
 const mac = process.platform === "darwin";
 const version = fs.readFileSync(path.join(root, "src", "app_paths.py"), "utf8").match(/^APP_VERSION = "(.*)"/m)[1];
 if (!fs.existsSync(path.join(dist, "engine"))) throw new Error("Build the engine first: pyinstaller GhostEngine.spec");

@@ -20,7 +20,7 @@ import time
 from typing import Any, Callable, Optional
 
 from src import autostart, updater
-from src.app_paths import APP_NAME, APP_VERSION, get_macros_dir, get_settings_path
+from src.app_paths import APP_NAME, APP_VERSION, TEST_BUILD, get_macros_dir, get_settings_path
 from src.backend import IS_MAC, get_foreground_root_window, get_window_target, is_on_other_desktop, list_visible_windows
 from src.hotkeys import GlobalHotkeyManager, canonical_hotkey, display_hotkey
 from src.models import AppSettings, Macro, MacroEvent, WindowTarget, _clean_setting
@@ -193,7 +193,7 @@ class Engine:
         s = self.settings
         runs, estimate = self._estimate()
         return {
-            "version": APP_VERSION, "mac": IS_MAC,
+            "version": APP_VERSION, "test_build": TEST_BUILD, "mac": IS_MAC,
             "settings": {k: v for k, v in asdict(s).items() if k not in PRIVATE_SETTINGS},
             "autostart": autostart.is_enabled(),
             "name": self.file.stem if self.file else "Untitled macro", "file": str(self.file or ""),
@@ -334,8 +334,14 @@ class Engine:
 
     def _on_hotkeys(self) -> None:
         self._changed = True
-        if not self._capturing and not all(self.hotkeys.last_results.values()):
-            self.say("Another app uses one of Ghost's shortcuts. See Settings", "warn")
+        taken = [display_hotkey(getattr(self.settings, HOTKEYS[action][0]))
+                 for action, ok in self.hotkeys.last_results.items() if not ok]
+        if self._capturing or not taken:
+            return
+        if len(taken) == len(HOTKEYS):
+            self.say("Another app has all of Ghost's shortcuts. Is a second Ghost open?", "warn")
+        else:
+            self.say(f"Another app uses {' and '.join(taken)}. Change it in Settings", "warn")
 
     def cmd_capture(self, action: str = "", code: str = "", mods: Optional[list[str]] = None) -> dict[str, Any]:
         """Start (action only), finish (with a key) or cancel (nothing) choosing a shortcut."""
@@ -693,6 +699,10 @@ class Engine:
 
     def cmd_check_updates(self, manual: bool = True) -> None:
         if self._update_state in ("downloading", "installing"):
+            return
+        if TEST_BUILD:  # it doesn't know how new it is, and would offer to replace itself with an older release
+            if manual:
+                self.say("This is a test build, so it doesn't look for updates")
             return
 
         def work() -> None:
