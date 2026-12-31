@@ -8,7 +8,11 @@ kind=Intel
 app="dist/Ghost Macro Recorder.app"
 dmg="dist/GhostMacroRecorder-Mac-$kind.dmg"
 
-python -m PyInstaller --clean --noconfirm GhostMacroRecorder-mac.spec
+python -m PyInstaller --clean --noconfirm GhostEngine.spec
+python -c 'from PIL import Image; Image.open("assets/icon_1024.png").save("dist/app.icns")'
+npm ci --prefix app
+node app/pack.mjs
+codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 
 stage=$(mktemp -d)

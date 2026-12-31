@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import colorsys
 from pathlib import Path
+import shutil
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
@@ -164,6 +165,17 @@ def generate_icons(output_dir: Path) -> tuple[Path, Path]:
     )
     # Legacy name kept for anything still referencing it
     icon.resize((256, 256), Image.LANCZOS).save(output_dir / "app.png", optimize=True)
+
+    # The window's own copies, and the tray icon with a dot while recording or playing
+    window_dir = output_dir.parent / "app" / "img"
+    window_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ico_path, window_dir / "app.ico")
+    shutil.copy(output_dir / "icon_ui.png", window_dir / "ghost.png")
+    for state, colour in (("idle", None), ("recording", (255, 77, 79, 255)), ("playing", (61, 220, 151, 255))):
+        tray = _render_size(small, 64, sharpen=True)
+        if colour:
+            ImageDraw.Draw(tray).ellipse((34, 34, 62, 62), fill=colour, outline=(12, 13, 16, 255), width=4)
+        tray.resize((32, 32), Image.LANCZOS).save(window_dir / f"tray-{state}.png")
     return ico_path, png_path
 
 

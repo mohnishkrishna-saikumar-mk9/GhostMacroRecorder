@@ -18,3 +18,4 @@ macros/
 # Local-only files
 src/ui_classic_backup.py
 *.log
+app/node_modules/

@@ -21,23 +21,8 @@ from src.backend import (
     screen_to_client,
 )
 from src.hotkeys import KIND_TO_HOTKEY, canonical_hotkey, held_modifier_combo
+from src.keys import EXTENDED_VK_CODES
 from src.models import MODIFIER_KIND, MacroEvent, WindowTarget
-
-EXTENDED_VK_CODES = {
-    0x21,  # VK_PRIOR (Page Up)
-    0x22,  # VK_NEXT (Page Down)
-    0x23,  # VK_END
-    0x24,  # VK_HOME
-    0x25,  # VK_LEFT
-    0x26,  # VK_UP
-    0x27,  # VK_RIGHT
-    0x28,  # VK_DOWN
-    0x2D,  # VK_INSERT
-    0x2E,  # VK_DELETE
-    0x6F,  # VK_DIVIDE
-    0xA3,  # VK_RCONTROL
-    0xA5,  # VK_RMENU
-}
 
 
 def extract_key_info(key: Any) -> tuple[int, str, str, bool]:

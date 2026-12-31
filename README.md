@@ -114,7 +114,7 @@ Everything lives on your **C: drive** in the standard Windows locations:
 | Saved macros (default folder) | `C:\Users\<you>\AppData\Roaming\GhostMacroRecorder\macros\` |
 | Start Menu shortcut | Start → *Ghost Macro Recorder* |
 
-No Python or anything else needs to be installed separately.
+No Python, Node.js or anything else needs to be installed separately.
 
 **Uninstall:** Windows *Settings → Apps → Installed apps → Ghost Macro Recorder → Uninstall*.
 (Your settings and saved macros in `AppData` are kept, in case you reinstall.)
@@ -128,25 +128,25 @@ No Python or anything else needs to be installed separately.
 
 ## ▶ How to use
 
-1. **Pick a target** — choose the app from the *Target* list (type to search), or press **Pick window** and switch to it.
-2. **Record** — press **● REC** (or `F9`) and do your clicks and typing in that window. Press again to stop.
-3. **Check the steps** — the tape and the step list show everything captured. Delete or trim anything you don't need.
-4. **Choose how long to run** — in *Settings → Repeat*, pick **Repeat count** (`0` = forever) or **Run for time** (e.g. `1:00`).
-5. **Play** — press **▶ PLAY** (or `F10`), then go and do something else. `F12` stops everything instantly.
+1. **Pick a target** — click the box after *Works in* and choose the app, or press **Pick window** and click it.
+2. **Record** — press **Record** (or `F9`) and do your clicks and typing in that window. Press again to stop.
+3. **Check the steps** — the bar and the step list show everything captured. Double-click a step to change it, or delete what you don't need.
+4. **Choose how long to run** — click **1 time** next to the speed, then pick **A number of times** (`0` = forever) or **For a time** (e.g. `5m`).
+5. **Play** — press **Play** (or `F10`), then go and do something else. `F12` stops everything instantly.
 
 ### Tips
 
-- If an app ignores background clicks (some Chromium, UWP or game windows), switch *Settings → Play* to **Foreground**.
-- If a hotkey shows *taken by another app* in *Settings → Keys*, click the warning to switch to a free key.
+- If an app ignores background clicks (some Chromium, UWP or game windows), switch **In background** to **Real mouse**.
+- If *Settings → Shortcuts* says another app uses a key, click the suggestion next to it to switch to a free one.
 - If the target app runs **as Administrator**, run Ghost Macro Recorder as Administrator too — Windows blocks
   normal apps from sending input to elevated ones.
-- Turn on **Record mouse movement** (*Settings → Record*) only when you need hover/drag paths — it makes macros much bigger.
+- Turn on **Mouse movement** (*Settings → Recording*) only when you need hover/drag paths — it makes macros much bigger.
 
 ## 🔒 Privacy
 
 Ghost Macro Recorder has **no analytics or telemetry**. Its only network request is an optional update check:
 about once a day it asks GitHub which version is newest (nothing about you or your macros is sent), and you
-can switch it off in *Settings → App*. It only listens to
+can switch it off in *Settings*. It only listens to
 input **while you are recording**, and only writes macro files when you save them.
 
 **Don't type passwords while recording.** Ghost skips standard Windows password boxes, Windows security prompts and
@@ -155,7 +155,7 @@ See [SECURITY.md](SECURITY.md) for details.
 
 ## Run from source
 
-Requires **Python 3.10+** and **Windows 10/11** or **macOS 12+**.
+Requires **Python 3.10+**, **Node.js 22+** and **Windows 10/11** or **macOS 12+**.
 
 ```powershell
 git clone <this-repo-url>
@@ -163,14 +163,15 @@ cd <repo-folder>
 .\install_and_run.bat
 ```
 
-`install_and_run.bat` creates a `.venv`, installs the dependencies and starts the app. After that, `launch.bat` starts it directly.
+`install_and_run.bat` creates a `.venv`, installs what Ghost needs (Electron is a few hundred MB) and starts the app. After that, `launch.bat` starts it directly.
 
 On a Mac:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python main.py
+npm ci --prefix app
+npm start --prefix app
 ```
 
 The two permissions then go to the app you started it from, such as Terminal.
@@ -182,8 +183,8 @@ winget install JRSoftware.InnoSetup   # one-time
 .\build.ps1
 ```
 
-`build.ps1` regenerates the icons, runs the tests, packages the app with PyInstaller into
-`dist\GhostMacroRecorder\`, and builds `dist\GhostMacroRecorder-Setup.exe` with Inno Setup.
+`build.ps1` regenerates the icons, runs the tests, packages the engine with PyInstaller and the
+app with Electron into `dist\GhostMacroRecorder\`, and builds `dist\GhostMacroRecorder-Setup.exe` with Inno Setup.
 
 Pushing a tag such as `v1.0.0` to GitHub runs the same build in GitHub Actions and attaches the installer to a
 new GitHub Release automatically.
@@ -193,19 +194,19 @@ On a Mac, `./build_mac.sh` makes the app and its `.dmg` in `dist/`.
 ## Project layout
 
 ```
-main.py                  entry point
-src/ui.py                interface (tape deck, steps list, settings)
+app/main.js              the app: window, tray, notifications (Electron)
+app/ui/                  what the window shows (HTML, CSS, JavaScript)
+app/pack.mjs             puts the app folder together
+main.py                  entry point of the engine, a program without a window
+src/engine.py            what the engine does for the window
 src/recorder.py          input capture
-src/steps.py             shows clicks and key combos (Ctrl + C) as one step
+src/steps.py             shows clicks and keys as one step; edits steps
 src/player.py            playback engine (repeat / timed runs)
 src/backend.py           picks the Windows or Mac code below
 src/win32_backend.py     Win32 background & foreground input
 src/mac_backend.py       the same for macOS
 src/hotkeys.py           global hotkeys
-src/tray.py              system tray icon
-src/icons.py             crisp per-DPI window & tray icons
 src/autostart.py         start with Windows
-src/single_instance.py   one running copy at a time
 src/models.py            macro & settings data
 installer/               Inno Setup installer script
 scripts/generate_icon.py builds the app icons from assets/logo_source.png
