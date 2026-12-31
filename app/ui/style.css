@@ -72,7 +72,7 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 #target span { flex: none; color: var(--soft); font-weight: 400; }
 #target svg { margin-left: auto; color: var(--soft); }
 #target small { font-size: 13px; font-weight: 400; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scope { flex: none; align-items: center; grid-auto-columns: auto; background: var(--card); }
+.seg.scope { flex: none; align-items: center; grid-auto-columns: auto; background: var(--card); }
 .scope span { padding: 0 4px 0 11px; }
 .light .scope button[aria-pressed=true] { background: var(--lift); box-shadow: none; }
 #pick { height: 38px; background: var(--card); }
