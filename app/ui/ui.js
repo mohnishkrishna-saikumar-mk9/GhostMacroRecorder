@@ -87,6 +87,7 @@ function drawState() {
   const s = state.settings;
   $("name").textContent = state.name;
   $("name").classList.toggle("dirty", state.dirty);
+  document.title = `${state.name}${state.dirty ? " •" : ""} — Ghost Macro Recorder`; // for the taskbar
   $("name").title = state.dirty ? "Not saved yet" : state.file;
   const busy = state.recording || state.playing || state.countdown > 0;
   document.body.classList.toggle("recording", state.recording);
@@ -108,6 +109,11 @@ function drawState() {
   $("targetName").textContent = !t.length ? "Every window" : t.length === 1 ? t[0].app.replace(/\.exe$/i, "") : `${t.length} windows`;
   $("targetTitle").textContent = t.map((w) => w.title).join(" · ");
   $("target").disabled = $("pick").disabled = busy;
+  const only = t.length > 0 && s.record_scope === "target";
+  $("scopeTarget").textContent = t.length > 1 ? "Those windows" : "That window";
+  $("scopeTarget").setAttribute("aria-pressed", String(only));
+  $("scopeAll").setAttribute("aria-pressed", String(!only));
+  $("scopeTarget").disabled = $("scopeAll").disabled = busy;
   $("pick").classList.toggle("on", state.picking > 0);
   $("pick").lastElementChild.textContent = state.picking > 0 ? `Click it… ${state.picking}` : "Pick window";
 
@@ -597,6 +603,7 @@ function drawUpdate() {
 const ctrlKey = ghost.mac ? "⌘" : "Ctrl + ";
 const hints = { undo: ["Undo", "Z"], redo: ["Redo", "Y"], save: ["Save", "S"], new: ["New macro", "N"], openFile: ["Open a file", "O"],
   panel: ["Show or hide my macros"], pick: ["Click a window to choose it"], modeChip: ["How it plays"], speedChip: ["Speed"], repeatChip: ["How often it runs"],
+  scopeTarget: ["Record only what you do in the chosen window"], scopeAll: ["Record what you do anywhere"],
   pathTool: ["Also record how the mouse moves"], countTool: ["Wait before playing"], naturalTool: ["Vary each pause a little"],
   hideTool: ["Hide Ghost while recording and playing"], doneTool: ["When playing is done"], topTool: ["Keep Ghost above other windows"] };
 for (const [id, [text, letter]] of Object.entries(hints)) {
@@ -629,6 +636,8 @@ const clicks = {
   openSettings: () => showSettings($("settings").hidden), closeSettings: () => showSettings(false),
   panel: () => { sideOpen = document.body.classList.contains("narrow"); fit(); },
   modeChip: () => openPop("modeChip", "", modePop), speedChip: () => openPop("speedChip", "", speedPop), repeatChip: () => openPop("repeatChip", "", repeatPop),
+  scopeAll: () => set({ record_scope: "all" }),
+  scopeTarget: () => { set({ record_scope: "target" }); if (!state.targets.length) windowsPop(); }, // there is none yet: choose it
   pathTool: () => set({ record_mouse_moves: !state.settings.record_mouse_moves }),
   topTool: () => set({ always_on_top: !state.settings.always_on_top }),
   hideTool: () => { const on = !(state.settings.minimize_on_record || state.settings.minimize_on_play); set({ minimize_on_record: on, minimize_on_play: on }); },

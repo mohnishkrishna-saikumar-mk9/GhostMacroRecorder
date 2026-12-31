@@ -72,6 +72,9 @@ h1.dirty::after { content: ""; display: inline-block; width: 7px; height: 7px; m
 #target span { flex: none; color: var(--soft); font-weight: 400; }
 #target svg { margin-left: auto; color: var(--soft); }
 #target small { font-size: 13px; font-weight: 400; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scope { flex: none; align-items: center; grid-auto-columns: auto; background: var(--card); }
+.scope span { padding: 0 4px 0 11px; }
+.light .scope button[aria-pressed=true] { background: var(--lift); box-shadow: none; }
 #pick { height: 38px; background: var(--card); }
 #pick:hover { background: var(--lift); }
 #pick.on { color: var(--amber); }
@@ -186,7 +189,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--rec) 28%, transparent); } }
-@media (max-width: 900px) { #modeChip { display: none; } }
+@media (max-width: 900px) { #modeChip, .scope span { display: none; } }
 @container (max-width: 800px) { .tools button { font-size: 12px; gap: 6px; padding: 0 6px; } .tools svg { width: 16px; height: 16px; } }
 @container (max-width: 700px) { .tools button { flex: 1 1 30%; } .tools { flex-wrap: wrap; } }
 #tip { position: fixed; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 8px; background: var(--text); color: var(--bg);
