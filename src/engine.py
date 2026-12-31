@@ -89,6 +89,7 @@ class Engine:
         self.steps = StepList()
         self.file: Optional[Path] = None
         self.dirty = False
+        self._saved: Optional[list[MacroEvent]] = None  # the events as they are in the file
         self.closing = False
         self.status = ("Ready to record", "info")
         self._undo: list[list[MacroEvent]] = []
@@ -590,6 +591,7 @@ class Engine:
     # ================================================================== editing
     def _load(self, macro: Macro, file: Optional[Path], dirty: bool = False) -> None:
         self.macro, self.file, self.dirty = macro, file, dirty
+        self._saved = None if dirty else macro.events
         self._undo.clear()
         self._redo.clear()
         self._show_events()
@@ -615,7 +617,8 @@ class Engine:
     def _back(self, source: list, other: list, message: str) -> None:
         if source and not self._busy():
             other.append(self.macro.events)
-            self.macro.events, self.dirty = source.pop(), True
+            self.macro.events = source.pop()
+            self.dirty = self.macro.events is not self._saved  # undone all the way back: nothing to save
             self._show_events()
             self.say(message)
 
@@ -751,7 +754,7 @@ class Engine:
         except (OSError, ValueError) as exc:
             self.emit("problem", {"title": "Couldn't save the macro", "text": str(exc)})
             return {}
-        self.file, self.dirty = target, False
+        self.file, self.dirty, self._saved = target, False, self.macro.events
         self.emit("library", self.library())
         self.say(f"Saved {target.stem}", "ok")
         return {"saved": True}

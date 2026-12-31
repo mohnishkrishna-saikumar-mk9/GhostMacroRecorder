@@ -219,6 +219,21 @@ def test_clicks_drags_and_scrolls_can_be_changed(ghost) -> None:
     assert ghost.macro.events == [*drag, scroll]
 
 
+def test_undoing_back_to_the_saved_macro_leaves_nothing_to_save(ghost, tmp_path) -> None:
+    ghost.load(CLICKS)
+    ghost.ask("save", path=str(tmp_path / "a.json"))
+    ghost.ask("delete", rows=[0])
+    assert ghost.dirty
+    ghost.ask("undo")
+    assert not ghost.dirty
+    ghost.ask("redo")
+    assert ghost.dirty
+    ghost.ask("save")
+    assert not ghost.dirty
+    ghost.ask("undo")
+    assert ghost.dirty  # the file has the shorter macro now
+
+
 def test_copied_steps_go_in_between(ghost) -> None:
     ghost.load(SHORTCUTS)
     assert ghost.ask("paste") == {}
